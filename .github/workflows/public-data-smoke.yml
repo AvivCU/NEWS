@@ -14,73 +14,48 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: python -m pip install beautifulsoup4 requests
-      - name: Validate source-specific schemas and discovery channels
+      - run: python -m pip install beautifulsoup4 requests pymupdf
+      - name: Inspect public index freshness and document layout
         run: |
           python - <<'PY'
-          import requests, re, json, collections, unicodedata, concurrent.futures
+          import requests,re,json,collections,concurrent.futures,unicodedata
           from bs4 import BeautifulSoup
-          API='https://data.gov.il/api/3/action/'
-          def get(url,**kw):
-              r=requests.get(url,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=35,**kw); r.raise_for_status(); return r
-          def norm(t): return ' '.join(unicodedata.normalize('NFKC',t).split())
+          from urllib.parse import urljoin
+          import pymupdf
+          def get(url):
+              r=requests.get(url,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=40);r.raise_for_status();return r
+          def gazette():
+              u='https://olaw.org.il/yalkut/'
+              s=BeautifulSoup(get(u).content,'html.parser')
+              found={}
+              for a in s.find_all('a',href=True):
+                  m=re.fullmatch(r'(?:.*/)?yalkut-(\d+)\.pdf',a['href'])
+                  if m: found[int(m.group(1))]=(urljoin(u,a['href']),a.parent.get_text(' ',strip=True)[:250])
+              return {'count':len(found),'newest':sorted(found.items())[-12:]}
           def innovation():
-              soup=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
-              rx=re.compile(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})')
-              track=re.compile(r'המסלול האחרון שבמסגרתו זכתה החברה להשקעת רשות החדשנות\s*:\s*(.{2,250})')
-              found={}; all_ids=set(); conflicts=0
-              for node in soup.find_all(string=rx):
-                  all_ids.update(rx.findall(str(node)))
-                  for parent in list(node.parents)[:9]:
-                      t=norm(parent.get_text(' ',strip=True)); hs=rx.findall(t)
-                      if len(set(hs))>1: break
-                      m=track.search(t)
-                      if len(hs)==1 and m:
-                          hp=hs[0]; val=m.group(1).split('מידע נוסף')[0].strip()
-                          if hp in found and found[hp]!=val: conflicts+=1
-                          found[hp]=val
-                          break
-              return {'ids_in_text_nodes':len(all_ids),'parsed':len(found),'conflicts':conflicts,'unparsed':len(all_ids-set(found))}
-          def resource(rid,kind):
-              keys=collections.Counter(); versions=collections.Counter(); rowhash=collections.Counter(); offset=0; total=None; ids=set()
-              while total is None or offset<total:
-                  r=get(API+'datastore_search',params={'resource_id':rid,'limit':1000,'offset':offset,'sort':'_id asc'}).json()['result']
-                  if total is None: total=r['total']
-                  if total!=r['total'] or not r['records']: raise ValueError('unstable pagination')
-                  for row in r['records']:
-                      if row['_id'] in ids: raise ValueError('repeated page')
-                      ids.add(row['_id'])
-                      if kind=='env':
-                          k=tuple(str(row.get(x) or '') for x in ('Heter_Num','SugHeter','MifalName'))
-                          v=k+tuple(str(row.get(x) or '') for x in ('Start_Date','End_Date','Heter_Name','Yishuv_Name'))
-                      else:
-                          k=tuple(str(row.get(x) or '') for x in ('semel_yevuan','tozeret_cd','degem_cd','shnat_yitzur'))
-                          v=k+tuple(str(row.get(x) or '') for x in ('sug_degem','kinuy_mishari','degem_nm'))
-                      keys[k]+=1; versions[v]+=1
-                      rowhash[json.dumps({k:v for k,v in row.items() if k!='_id'},sort_keys=True,ensure_ascii=False)]+=1
-                  offset+=len(r['records'])
-              return {'rows':offset,'business_keys':len(keys),'version_keys':len(versions),'distinct_rows':len(rowhash),'missing_business_keys':sum(n for k,n in keys.items() if not all(k))}
-          def catalog():
-              result={}
-              for q in ('fcs-manufacturer','יצרני מזון','אמ"ר','מיזוגים','רשות החשמל'):
-                  try:
-                      p=get(API+'package_search',params={'q':q,'rows':10}).json()['result']
-                      result[q]=[{'name':x['name'],'title':x['title'],'resources':[{'id':r['id'],'format':r['format'],'active':r.get('datastore_active')} for r in x['resources']]} for x in p['results']]
-                  except Exception as e: result[q]=str(e)
-              return result
-          def discovery():
-              out={}
-              for url in ['https://olaw.org.il/yalkut/','https://olaw.org.il/sitemap.xml','https://www.odata.org.il/api/3/action/package_show?id=7cee8d20-5b9f-4c5f-a395-de0c46e6c63e','https://govextra.gov.il/economy/iia-grants/home/','https://www.gov.il/he/departments/the_electricity_authority?mobileformat=false']:
-                  try:
-                      r=get(url); out[url]={'bytes':len(r.content),'links':re.findall(r'[^"<>\s]+(?:\.pdf|sitemap[^"<>\s]*\.xml)',r.text)[:15]}
-                      if 'package_show' in url: out[url]['resources']=[{'id':x['id'],'format':x['format'],'url':x['url']} for x in r.json()['result']['resources']]
-                  except Exception as e: out[url]=str(e)
-              return out
-          jobs={'innovation':innovation,'environment':lambda:resource('e9ecedbd-8f93-437e-9a2f-4ff908daf210','env'),'vehicle':lambda:resource('39f455bf-6db0-4926-859d-017f34eacbcb','vehicle'),'catalog':catalog,'discovery':discovery}
-          def run(item):
-              k,f=item
-              try: return k,f()
-              except Exception as e: return k,{'error':str(e)}
+              s=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
+              for x in s.find_all(['script','style']):x.decompose()
+              text=' '.join(s.stripped_strings)
+              ids=re.findall(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})',text)
+              samples=[]
+              for m in list(re.finditer(r'(?<!\d)5[123456]\d{7}(?!\d)',text))[:5]:samples.append(text[max(0,m.start()-90):m.end()+180])
+              return {'ids':len(set(ids)),'samples':samples,'tracks':text.count('המסלול האחרון'),'text_len':len(text)}
+          def electricity():
+              u='https://www.gov.il/BlobFolder/policy/70903/he/Files_Hachlatot_70903_n.pdf'
+              r=get(u)
+              with pymupdf.open(stream=r.content,filetype='pdf') as d:t=' '.join(p.get_text() for p in d)
+              return {'bytes':len(r.content),'text_chars':len(t),'decision_number':('70903' in t)}
+          def vehicle():
+              u='https://data.gov.il/api/3/action/resource_show?id=39f455bf-6db0-4926-859d-017f34eacbcb'
+              x=get(u).json()['result'];return {'format':x.get('format'),'url':x.get('url'),'last_modified':x.get('last_modified')}
+          def grants():
+              u='https://www.gov.il/BlobFolder/reports/approved-grants-4-76-2025/he/pirsomim_approved-grants-4-76-2025.pdf'
+              r=get(u)
+              with pymupdf.open(stream=r.content,filetype='pdf') as d:t=' '.join(p.get_text() for p in d)
+              return {'bytes':len(r.content),'text_chars':len(t),'sample':t[:1200]}
+          def safe(pair):
+              try:return pair[0],pair[1]()
+              except Exception as e:return pair[0],{'error':str(e)}
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-              print(json.dumps(dict(ex.map(run,jobs.items())),ensure_ascii=False,indent=2))
+              print(json.dumps(dict(ex.map(safe,{'gazette':gazette,'innovation':innovation,'electricity':electricity,'vehicle':vehicle,'grants':grants}.items())),ensure_ascii=False,indent=2))
           PY
