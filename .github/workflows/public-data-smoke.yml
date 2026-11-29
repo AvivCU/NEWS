@@ -1,0 +1,67 @@
+name: Public gazette live schema probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/public-data-smoke.yml']
+  push:
+    branches: [regulatory-endpoint-smoke-20261129]
+    paths: ['.github/workflows/public-data-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.head_ref == 'regulatory-endpoint-smoke-20261129' || github.ref_name == 'regulatory-endpoint-smoke-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: python -m pip install beautifulsoup4 requests pymupdf
+      - name: Validate updated parsers and direct CSV
+        run: |
+          python - <<'PY'
+          import requests,re,json,csv,io,concurrent.futures,collections
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin
+          import pymupdf
+          def get(u):
+              r=requests.get(u,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=45);r.raise_for_status();return r
+          def innovation():
+              soup=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
+              for x in soup.find_all(['script','style']):x.decompose()
+              rx=re.compile(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})')
+              track=re.compile(r'המסלול האחרון שבמסגרתו זכתה החברה להשקעת רשות החדשנות\s*:\s*(.{2,250})')
+              found={}; conflicts=set()
+              text=' '.join(soup.stripped_strings); allids=set(rx.findall(text))
+              for node in soup.find_all(string=re.compile(r'(?<!\d)\d{9}(?!\d)')):
+                  for parent in list(node.parents)[:12]:
+                      t=' '.join(parent.stripped_strings); ids=set(rx.findall(t))
+                      if len(ids)>1:break
+                      m=track.search(t)
+                      if len(ids)==1 and m:
+                          hp=next(iter(ids)); value=m.group(1).split('מידע נוסף')[0].strip()
+                          if hp in found and found[hp]!=value: conflicts.add(hp)
+                          found[hp]=value;break
+              return {'observed_ids':len(allids),'parsed':len(found),'conflicts':len(conflicts),'unparsed':len(allids-set(found)),'sample_tracks':list(found.values())[:5]}
+          def vehicle():
+              u='https://e.data.gov.il/dataset/9db8e799-d2db-4136-bb9c-df255740c810/resource/39f455bf-6db0-4926-859d-017f34eacbcb/download/39f455bf-6db0-4926-859d-017f34eacbcb.csv'
+              r=get(u); rows=list(csv.DictReader(io.StringIO(r.content.decode('utf-8-sig'))))
+              return {'bytes':len(r.content),'rows':len(rows),'columns':list(rows[0]),'business_keys':len(set(tuple(str(x.get(k,'')) for k in ('semel_yevuan','tozeret_cd','degem_cd','shnat_yitzur','sug_degem')) for x in rows))}
+          def gazette():
+              u='https://olaw.org.il/yalkut/'
+              s=BeautifulSoup(get(u).content,'html.parser'); urls={}
+              for a in s.find_all('a',href=True):
+                  m=re.fullmatch(r'(?:.*/)?yalkut-(\d+)\.pdf',a['href'])
+                  if m:urls[int(m.group(1))]=urljoin(u,a['href'])
+              out=[]
+              for n in sorted(urls)[-5:]:
+                  try:
+                      r=get(urls[n])
+                      with pymupdf.open(stream=r.content,filetype='pdf') as d:
+                          text=d[0].get_text()
+                          out.append({'issue':n,'pages':len(d),'first_text':text[:220]})
+                  except Exception as e:out.append({'issue':n,'error':str(e)})
+              return {'count':len(urls),'newest':out}
+          def safe(pair):
+              try:return pair[0],pair[1]()
+              except Exception as e:return pair[0],{'error':str(e)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:print(json.dumps(dict(ex.map(safe,{'innovation':innovation,'vehicle':vehicle,'gazette':gazette}.items())),ensure_ascii=False,indent=2))
+          PY
