@@ -21,11 +21,13 @@ jobs:
           API='https://data.gov.il/api/3/action/'
           resources={
             'contractors':'4eb61bd6-18cf-4e7c-9f9c-e166dfa0a2d8',
+            'environment_rows':'e9ecedbd-8f93-437e-9a2f-4ff908daf210',
+            'vehicle_rows':'39f455bf-6db0-4926-859d-017f34eacbcb',
             'food_manufacturers':'9c55a7dd-3b92-4141-811c-5e30cc74a8a4',
             'food_importers':'31c36cee-80e1-482e-9661-7539c4b27c1b',
             'transport_parts':'42e73a60-7acc-4c5d-b4ec-b0e468a73c51',
           }
-          packages={'environment_licenses':'licences_per_missions_facilities','vehicle_importers':'mehir_yevuan'}
+          packages={'food_manufacturer_package':'fcs-manufacturer','environment_licenses':'licences_per_missions_facilities','vehicle_importers':'mehir_yevuan'}
           pages={
             'investment_grants':'https://www.gov.il/he/Departments/Topics/industry-grants/',
             'competition_mergers':'https://www.gov.il/he/collectors/legalinfo?TopicId=8af04e12-e266-4972-a81b-19d2c3b67507&officeId=51752c15-473a-4c15-959f-e719cb113529',
@@ -43,7 +45,24 @@ jobs:
                   if kind=='resource':
                       status,body=fetch(API+'datastore_search?'+urllib.parse.urlencode({'resource_id':value,'limit':1}))
                       obj=json.loads(body); result=obj['result']
-                      return name,{'http':status,'success':obj['success'],'total':result['total'],'columns':[f['id'] for f in result['fields']]}
+                      out={'http':status,'success':obj['success'],'total':result['total'],'columns':[f['id'] for f in result['fields']]}
+                      keys={'contractors':['MISPAR_KABLAN','KOD_ANAF'],'food_importers':['Regnum'],'transport_parts':['mispar_esek','cod_isuk']}.get(name)
+                      if keys:
+                          seen=set(); ids=set(); missing=0; duplicates=0; offset=0
+                          while offset<out['total']:
+                              _,raw=fetch(API+'datastore_search?'+urllib.parse.urlencode({'resource_id':value,'limit':1000,'offset':offset,'sort':'_id asc'}))
+                              page=json.loads(raw)['result']; records=page['records']
+                              if not records or page['total']!=out['total']: raise ValueError('incomplete or unstable pagination')
+                              for row in records:
+                                  if row['_id'] in ids: raise ValueError('repeated pagination id')
+                                  ids.add(row['_id'])
+                                  k=tuple(str(row.get(x) or '') for x in keys)
+                                  if not all(k): missing+=1
+                                  elif k in seen: duplicates+=1
+                                  else: seen.add(k)
+                              offset+=len(records)
+                          out.update({'downloaded':offset,'unique_keys':len(seen),'missing_keys':missing,'duplicate_keys':duplicates})
+                      return name,out
                   if kind=='package':
                       status,body=fetch(API+'package_show?'+urllib.parse.urlencode({'id':value}))
                       obj=json.loads(body)
