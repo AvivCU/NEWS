@@ -1,0 +1,56 @@
+name: Public data endpoint smoke test
+on:
+  push:
+    branches: [regulatory-endpoint-smoke-20261129]
+    paths: ['.github/workflows/public-data-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probe official public datasets (metadata only)
+        run: |
+          python - <<'PY'
+          import concurrent.futures, json, urllib.request, urllib.parse
+          API='https://data.gov.il/api/3/action/'
+          resources={
+            'contractors':'4eb61bd6-18cf-4e7c-9f9c-e166dfa0a2d8',
+            'food_manufacturers':'9c55a7dd-3b92-4141-811c-5e30cc74a8a4',
+            'food_importers':'31c36cee-80e1-482e-9661-7539c4b27c1b',
+            'transport_parts':'42e73a60-7acc-4c5d-b4ec-b0e468a73c51',
+          }
+          packages={'environment_licenses':'licences_per_missions_facilities','vehicle_importers':'mehir_yevuan'}
+          pages={
+            'investment_grants':'https://www.gov.il/he/Departments/Topics/industry-grants/',
+            'competition_mergers':'https://www.gov.il/he/collectors/legalinfo?TopicId=8af04e12-e266-4972-a81b-19d2c3b67507&officeId=51752c15-473a-4c15-959f-e719cb113529',
+            'emission_permits':'https://www.gov.il/he/Departments/dynamiccollectors/permit_emission?skip=0',
+            'electricity_decisions':'https://www.gov.il/he/collectors/policies?OfficeId=c1d2ec1c-7f78-4d96-a739-1ed90f9e2b4b&limit=10&subTopic=b602a713-73ef-48a8-ac59-25105b670383&topic=3f317332-b661-4347-b7ad-dc85a4e1d5ce',
+            'innovation_awards':'https://innovationisrael.org.il/invested-companies-2026/',
+            'medical_devices':'https://registries.health.gov.il/Medical',
+          }
+          def fetch(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'PublicDataSmoke/1.0'}),timeout=25) as r:
+                  return r.status,r.read(4000000)
+          def probe(item):
+              name,kind,value=item
+              try:
+                  if kind=='resource':
+                      status,body=fetch(API+'datastore_search?'+urllib.parse.urlencode({'resource_id':value,'limit':1}))
+                      obj=json.loads(body); result=obj['result']
+                      return name,{'http':status,'success':obj['success'],'total':result['total'],'columns':[f['id'] for f in result['fields']]}
+                  if kind=='package':
+                      status,body=fetch(API+'package_show?'+urllib.parse.urlencode({'id':value}))
+                      obj=json.loads(body)
+                      return name,{'http':status,'success':obj['success'],'resources':[{'id':r['id'],'format':r.get('format'),'active':r.get('datastore_active')} for r in obj['result']['resources']]}
+                  status,body=fetch(value)
+                  return name,{'http':status,'bytes':len(body),'status':'http_only_not_parser_validation'}
+              except Exception as exc:
+                  return name,{'status':'blocked','error':str(exc)[:300]}
+          jobs=[(k,'resource',v) for k,v in resources.items()]+[(k,'package',v) for k,v in packages.items()]+[(k,'page',v) for k,v in pages.items()]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              out=dict(pool.map(probe,jobs))
+          print(json.dumps(out,ensure_ascii=False,indent=2))
+          if any(v.get('status')=='blocked' for v in out.values()): raise SystemExit(1)
+          PY
