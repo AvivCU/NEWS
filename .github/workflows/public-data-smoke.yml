@@ -15,24 +15,59 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: python -m pip install pymupdf
-      - name: Test public mirror and official documents
+      - name: Validate public notice extraction and replay
         run: |
           python - <<'PY'
-          import urllib.request,subprocess,concurrent.futures,re,fitz
-          urls={'mirror_13841':'https://olaw.org.il/yalkut/yalkut-13841.pdf','mirror_14730':'https://olaw.org.il/yalkut/yalkut-14730.pdf','mirror_14909':'https://olaw.org.il/yalkut/yalkut-14909.pdf','official_2026':'https://www.gov.il/BlobFolder/legalinfo/2026-030328/he/mirsham_2026-030328.pdf','official_2025':'https://www.gov.il/BlobFolder/legalinfo/2025-039265/he/mirsham_2025-039265.pdf','over_csv':'https://www.over.org.il/api/versions/34f9c540-11fb-4a66-8221-406b8af5620d/download/0'}
-          def run(item):
-              name,url=item
+          import urllib.request, re, hashlib, unicodedata, json
+          import pymupdf as fitz
+          urls={
+            'mirror_13841':'https://olaw.org.il/yalkut/yalkut-13841.pdf',
+            'mirror_14730':'https://olaw.org.il/yalkut/yalkut-14730.pdf',
+            'mirror_14909':'https://olaw.org.il/yalkut/yalkut-14909.pdf',
+            'official_2026':'https://www.gov.il/BlobFolder/legalinfo/2026-030328/he/mirsham_2026-030328.pdf',
+            'official_2025':'https://www.gov.il/BlobFolder/legalinfo/2025-039265/he/mirsham_2025-039265.pdf',
+          }
+          TYPES={
+            'merger_notice':r'הודעה\s+(?:על|בדבר)\s+מיזוג(?:י)?\s+חברות',
+            'restrictive_arrangement_notice':r'(?:הודעה|החלטה)\s+(?:על|בדבר)\s+(?:מתן\s+)?פטור\s+מ(?:אישור|חובת\s+אישור)\s+הסדר\s+כובל',
+            'liquidation_notice':r'(?:הודעה|בקשה)\s+(?:על|בדבר|ל)\s*(?:כינוס\s+אסיפה\s+סופית[^\n]{0,100}?)?(?:סיום\s+הליך\s+)?פירוק\s+(?:חבר(?:ה|ות)|מרצון)',
+          }
+          def norm(s):
+              s=unicodedata.normalize('NFKC',s or '')
+              return re.sub(r'\s+',' ',''.join(c for c in s if unicodedata.category(c) not in ('Cf','Mn'))).strip()
+          def key(s): return re.sub(r'[^\w]+',' ',norm(s)).strip().lower()
+          def extract(pages):
+              out=[]
+              for page_no,raw in enumerate(pages,1):
+                  text=norm(raw)
+                  if page_no==1 and ('תוכן העניינים' in text or re.search(r'(?:\.\s*){5,}',text)): continue
+                  hits=[]
+                  for kind,pattern in TYPES.items():
+                      hits.extend((m.start(),m.end(),kind) for m in re.finditer(pattern,text))
+                  hits.sort()
+                  for i,(start,end,kind) in enumerate(hits):
+                      body=text[end:hits[i+1][0] if i+1<len(hits) else len(text)]
+                      if len(body)<30: continue
+                      excerpt=text[start:end]+body[:2500]
+                      ids=sorted(set(re.findall(r'(?<!\d)20\d{2}[-–]\d{6}(?!\d)',body))) if kind=='merger_notice' else []
+                      out.append((hashlib.sha256((kind+'|'+key(excerpt)).encode()).hexdigest(),kind,ids,page_no))
+              return out
+          docs={}; result={}; seen=set()
+          for name,url in urls.items():
               try:
-                  req=urllib.request.Request(url,headers={'User-Agent':'PublicDataSmoke/1.0'})
-                  with urllib.request.urlopen(req,timeout=25) as r: b=r.read(16000001)
-                  if not b.startswith(b'%PDF-'): return name, 'NONPDF '+repr(b[:500])
-                  path='/tmp/'+name+'.pdf'; open(path,'wb').write(b)
-                  with fitz.open(path) as doc: t='\n'.join(p.get_text() for p in doc)
-                  lines=t.splitlines()
-                  hits=[i for i,l in enumerate(lines) if 'מיזוג' in l or 'גוזימ' in l]
-                  snippets=[repr(lines[max(0,i-1):i+8]) for i in hits[:3]]
-                  return name, str(len(b))+' bytes '+str(len(t))+' chars '+str(len(hits))+' merger lines '+str(snippets)[:4000]
-              except Exception as e: return name,str(e)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-              for k,v in ex.map(run,urls.items()): print(k,v)
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'PublicDataSmoke/1.0'}),timeout=25) as r: b=r.read(25000001)
+                  assert b.startswith(b'%PDF-') and len(b)<=25000000
+                  with fitz.open(stream=b,filetype='pdf') as doc: pages=[p.get_text() for p in doc]
+                  assert sum(len(re.findall(r'[א-ת]',p)) for p in pages)>=30
+                  docs[name]=pages
+                  rows=extract(pages)
+                  for e in rows: seen.add(e[0])
+                  result[name]={'pages':len(pages),'candidates':len(rows),'types':{k:sum(e[1]==k for e in rows) for k in TYPES},'merger_case_ids':sorted(set(x for e in rows for x in e[2]))}
+              except Exception as e: result[name]={'error':str(e)}
+          repeat=sum(e[0] not in seen for pages in docs.values() for e in extract(pages))
+          print(json.dumps({'documents':result,'unique_candidates':len(seen),'replay_new':repeat},ensure_ascii=False,indent=2))
+          assert len(docs)==5 and repeat==0
+          assert '2025-029973' in result['mirror_13841']['merger_case_ids']
+          assert '2026-011688' in result['official_2026']['merger_case_ids']
+          assert not result['mirror_14909']['types']['merger_notice']
           PY
