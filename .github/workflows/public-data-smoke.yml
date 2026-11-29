@@ -15,47 +15,53 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: python -m pip install beautifulsoup4 requests pymupdf
-      - name: Inspect public index freshness and document layout
+      - name: Validate updated parsers and direct CSV
         run: |
           python - <<'PY'
-          import requests,re,json,collections,concurrent.futures,unicodedata
+          import requests,re,json,csv,io,concurrent.futures,collections
           from bs4 import BeautifulSoup
           from urllib.parse import urljoin
           import pymupdf
-          def get(url):
-              r=requests.get(url,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=40);r.raise_for_status();return r
+          def get(u):
+              r=requests.get(u,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=45);r.raise_for_status();return r
+          def innovation():
+              soup=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
+              for x in soup.find_all(['script','style']):x.decompose()
+              rx=re.compile(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})')
+              track=re.compile(r'המסלול האחרון שבמסגרתו זכתה החברה להשקעת רשות החדשנות\s*:\s*(.{2,250})')
+              found={}; conflicts=set()
+              text=' '.join(soup.stripped_strings); allids=set(rx.findall(text))
+              for node in soup.find_all(string=re.compile(r'(?<!\d)\d{9}(?!\d)')):
+                  for parent in list(node.parents)[:12]:
+                      t=' '.join(parent.stripped_strings); ids=set(rx.findall(t))
+                      if len(ids)>1:break
+                      m=track.search(t)
+                      if len(ids)==1 and m:
+                          hp=next(iter(ids)); value=m.group(1).split('מידע נוסף')[0].strip()
+                          if hp in found and found[hp]!=value: conflicts.add(hp)
+                          found[hp]=value;break
+              return {'observed_ids':len(allids),'parsed':len(found),'conflicts':len(conflicts),'unparsed':len(allids-set(found)),'sample_tracks':list(found.values())[:5]}
+          def vehicle():
+              u='https://e.data.gov.il/dataset/9db8e799-d2db-4136-bb9c-df255740c810/resource/39f455bf-6db0-4926-859d-017f34eacbcb/download/39f455bf-6db0-4926-859d-017f34eacbcb.csv'
+              r=get(u); rows=list(csv.DictReader(io.StringIO(r.content.decode('utf-8-sig'))))
+              return {'bytes':len(r.content),'rows':len(rows),'columns':list(rows[0]),'business_keys':len(set(tuple(str(x.get(k,'')) for k in ('semel_yevuan','tozeret_cd','degem_cd','shnat_yitzur','sug_degem')) for x in rows))}
           def gazette():
               u='https://olaw.org.il/yalkut/'
-              s=BeautifulSoup(get(u).content,'html.parser')
-              found={}
+              s=BeautifulSoup(get(u).content,'html.parser'); urls={}
               for a in s.find_all('a',href=True):
                   m=re.fullmatch(r'(?:.*/)?yalkut-(\d+)\.pdf',a['href'])
-                  if m: found[int(m.group(1))]=(urljoin(u,a['href']),a.parent.get_text(' ',strip=True)[:250])
-              return {'count':len(found),'newest':sorted(found.items())[-12:]}
-          def innovation():
-              s=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
-              for x in s.find_all(['script','style']):x.decompose()
-              text=' '.join(s.stripped_strings)
-              ids=re.findall(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})',text)
-              samples=[]
-              for m in list(re.finditer(r'(?<!\d)5[123456]\d{7}(?!\d)',text))[:5]:samples.append(text[max(0,m.start()-90):m.end()+180])
-              return {'ids':len(set(ids)),'samples':samples,'tracks':text.count('המסלול האחרון'),'text_len':len(text)}
-          def electricity():
-              u='https://www.gov.il/BlobFolder/policy/70903/he/Files_Hachlatot_70903_n.pdf'
-              r=get(u)
-              with pymupdf.open(stream=r.content,filetype='pdf') as d:t=' '.join(p.get_text() for p in d)
-              return {'bytes':len(r.content),'text_chars':len(t),'decision_number':('70903' in t)}
-          def vehicle():
-              u='https://data.gov.il/api/3/action/resource_show?id=39f455bf-6db0-4926-859d-017f34eacbcb'
-              x=get(u).json()['result'];return {'format':x.get('format'),'url':x.get('url'),'last_modified':x.get('last_modified')}
-          def grants():
-              u='https://www.gov.il/BlobFolder/reports/approved-grants-4-76-2025/he/pirsomim_approved-grants-4-76-2025.pdf'
-              r=get(u)
-              with pymupdf.open(stream=r.content,filetype='pdf') as d:t=' '.join(p.get_text() for p in d)
-              return {'bytes':len(r.content),'text_chars':len(t),'sample':t[:1200]}
+                  if m:urls[int(m.group(1))]=urljoin(u,a['href'])
+              out=[]
+              for n in sorted(urls)[-5:]:
+                  try:
+                      r=get(urls[n])
+                      with pymupdf.open(stream=r.content,filetype='pdf') as d:
+                          text=d[0].get_text()
+                          out.append({'issue':n,'pages':len(d),'first_text':text[:220]})
+                  except Exception as e:out.append({'issue':n,'error':str(e)})
+              return {'count':len(urls),'newest':out}
           def safe(pair):
               try:return pair[0],pair[1]()
               except Exception as e:return pair[0],{'error':str(e)}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-              print(json.dumps(dict(ex.map(safe,{'gazette':gazette,'innovation':innovation,'electricity':electricity,'vehicle':vehicle,'grants':grants}.items())),ensure_ascii=False,indent=2))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:print(json.dumps(dict(ex.map(safe,{'innovation':innovation,'vehicle':vehicle,'gazette':gazette}.items())),ensure_ascii=False,indent=2))
           PY
