@@ -14,10 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - run: python -m pip install pymupdf
       - name: Test public mirror and official documents
         run: |
           python - <<'PY'
-          import urllib.request,subprocess,concurrent.futures,re
+          import urllib.request,subprocess,concurrent.futures,re,fitz
           urls={'mirror_13841':'https://olaw.org.il/yalkut/yalkut-13841.pdf','mirror_14730':'https://olaw.org.il/yalkut/yalkut-14730.pdf','mirror_14909':'https://olaw.org.il/yalkut/yalkut-14909.pdf','official_2026':'https://www.gov.il/BlobFolder/legalinfo/2026-030328/he/mirsham_2026-030328.pdf','official_2025':'https://www.gov.il/BlobFolder/legalinfo/2025-039265/he/mirsham_2025-039265.pdf','over_csv':'https://www.over.org.il/api/versions/34f9c540-11fb-4a66-8221-406b8af5620d/download/0'}
           def run(item):
               name,url=item
@@ -26,7 +27,7 @@ jobs:
                   with urllib.request.urlopen(req,timeout=25) as r: b=r.read(16000001)
                   if not b.startswith(b'%PDF-'): return name, 'NONPDF '+repr(b[:500])
                   path='/tmp/'+name+'.pdf'; open(path,'wb').write(b)
-                  t=subprocess.check_output(['pdftotext','-layout',path,'-'],timeout=40).decode()
+                  with fitz.open(path) as doc: t='\n'.join(p.get_text() for p in doc)
                   lines=t.splitlines()
                   hits=[i for i,l in enumerate(lines) if 'מיזוג' in l or 'גוזימ' in l]
                   snippets=[repr(lines[max(0,i-1):i+8]) for i in hits[:3]]
