@@ -30,9 +30,14 @@ jobs:
               url=r['download_url']
               if r.get('format')=='ZIP':
                   req=urllib.request.Request(url,method='HEAD')
-                  with urllib.request.urlopen(req,timeout=30) as h: print('ZIP SIZE',h.headers.get('Content-Length'))
+                  try:
+                    with urllib.request.urlopen(req,timeout=30) as h: print('ZIP SIZE',h.headers.get('Content-Length'))
+                  except Exception as e: print('ZIP HEAD ERROR',e)
               else:
-                  rows=list(csv.DictReader(io.StringIO(get(url).decode('utf-8-sig'))))
+                  try:
+                    rows=list(csv.DictReader(io.StringIO(get(url).decode('utf-8-sig'))))
+                  except Exception as e:
+                    print('CSV ERROR',e); continue
                   print('ROWS',len(rows),'FIELDS',list(rows[0]))
                   print('SAMPLES',json.dumps(rows[:3],ensure_ascii=False))
           url='https://www.gov.il/BlobFolder/legalinfo/2026-030328/he/mirsham_2026-030328.pdf'
