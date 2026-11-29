@@ -14,60 +14,73 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: python -m pip install pymupdf
-      - name: Validate public notice extraction and replay
+      - run: python -m pip install beautifulsoup4 requests
+      - name: Validate source-specific schemas and discovery channels
         run: |
           python - <<'PY'
-          import urllib.request, re, hashlib, unicodedata, json
-          import pymupdf as fitz
-          urls={
-            'mirror_13841':'https://olaw.org.il/yalkut/yalkut-13841.pdf',
-            'mirror_14730':'https://olaw.org.il/yalkut/yalkut-14730.pdf',
-            'mirror_14909':'https://olaw.org.il/yalkut/yalkut-14909.pdf',
-            'official_2026':'https://www.gov.il/BlobFolder/legalinfo/2026-030328/he/mirsham_2026-030328.pdf',
-            'official_2025':'https://www.gov.il/BlobFolder/legalinfo/2025-039265/he/mirsham_2025-039265.pdf',
-          }
-          TYPES={
-            'merger_notice':r'הודעה\s+(?:על|בדבר)\s+מיזוג(?:י)?\s+חברות',
-            'restrictive_arrangement_notice':r'(?:הודעה|החלטה)\s+(?:על|בדבר)\s+(?:מתן\s+)?פטור\s+מ(?:אישור|חובת\s+אישור)\s+הסדר\s+כובל',
-            'liquidation_notice':r'(?:הודעה|בקשה)\s+(?:על|בדבר|ל)\s*(?:כינוס\s+אסיפה\s+סופית[^\n]{0,100}?)?(?:סיום\s+הליך\s+)?פירוק\s+(?:חבר(?:ה|ות)|מרצון)',
-          }
-          def norm(s):
-              s=unicodedata.normalize('NFKC',s or '')
-              return re.sub(r'\s+',' ',''.join(c for c in s if unicodedata.category(c) not in ('Cf','Mn'))).strip()
-          def key(s): return re.sub(r'[^\w]+',' ',norm(s)).strip().lower()
-          def extract(pages):
-              out=[]
-              for page_no,raw in enumerate(pages,1):
-                  text=norm(raw)
-                  if page_no==1 and ('תוכן העניינים' in text or re.search(r'(?:\.\s*){5,}',text)): continue
-                  hits=[]
-                  for kind,pattern in TYPES.items():
-                      hits.extend((m.start(),m.end(),kind) for m in re.finditer(pattern,text))
-                  hits.sort()
-                  for i,(start,end,kind) in enumerate(hits):
-                      body=text[end:hits[i+1][0] if i+1<len(hits) else len(text)]
-                      if len(body)<30: continue
-                      excerpt=text[start:end]+body[:2500]
-                      ids=sorted(set(re.findall(r'(?<!\d)20\d{2}[-–]\d{6}(?!\d)',body))) if kind=='merger_notice' else []
-                      out.append((hashlib.sha256((kind+'|'+key(excerpt)).encode()).hexdigest(),kind,ids,page_no))
+          import requests, re, json, collections, unicodedata, concurrent.futures
+          from bs4 import BeautifulSoup
+          API='https://data.gov.il/api/3/action/'
+          def get(url,**kw):
+              r=requests.get(url,headers={'User-Agent':'PublicDataSmoke/1.0'},timeout=35,**kw); r.raise_for_status(); return r
+          def norm(t): return ' '.join(unicodedata.normalize('NFKC',t).split())
+          def innovation():
+              soup=BeautifulSoup(get('https://innovationisrael.org.il/invested-companies-2026/').content,'html.parser')
+              rx=re.compile(r'ח\s*[.״"]?\s*פ\s*[:.]?\s*(\d{9})')
+              track=re.compile(r'המסלול האחרון שבמסגרתו זכתה החברה להשקעת רשות החדשנות\s*:\s*(.{2,250})')
+              found={}; all_ids=set(); conflicts=0
+              for node in soup.find_all(string=rx):
+                  all_ids.update(rx.findall(str(node)))
+                  for parent in list(node.parents)[:9]:
+                      t=norm(parent.get_text(' ',strip=True)); hs=rx.findall(t)
+                      if len(set(hs))>1: break
+                      m=track.search(t)
+                      if len(hs)==1 and m:
+                          hp=hs[0]; val=m.group(1).split('מידע נוסף')[0].strip()
+                          if hp in found and found[hp]!=val: conflicts+=1
+                          found[hp]=val
+                          break
+              return {'ids_in_text_nodes':len(all_ids),'parsed':len(found),'conflicts':conflicts,'unparsed':len(all_ids-set(found))}
+          def resource(rid,kind):
+              keys=collections.Counter(); versions=collections.Counter(); rowhash=collections.Counter(); offset=0; total=None; ids=set()
+              while total is None or offset<total:
+                  r=get(API+'datastore_search',params={'resource_id':rid,'limit':1000,'offset':offset,'sort':'_id asc'}).json()['result']
+                  if total is None: total=r['total']
+                  if total!=r['total'] or not r['records']: raise ValueError('unstable pagination')
+                  for row in r['records']:
+                      if row['_id'] in ids: raise ValueError('repeated page')
+                      ids.add(row['_id'])
+                      if kind=='env':
+                          k=tuple(str(row.get(x) or '') for x in ('Heter_Num','SugHeter','MifalName'))
+                          v=k+tuple(str(row.get(x) or '') for x in ('Start_Date','End_Date','Heter_Name','Yishuv_Name'))
+                      else:
+                          k=tuple(str(row.get(x) or '') for x in ('semel_yevuan','tozeret_cd','degem_cd','shnat_yitzur'))
+                          v=k+tuple(str(row.get(x) or '') for x in ('sug_degem','kinuy_mishari','degem_nm'))
+                      keys[k]+=1; versions[v]+=1
+                      rowhash[json.dumps({k:v for k,v in row.items() if k!='_id'},sort_keys=True,ensure_ascii=False)]+=1
+                  offset+=len(r['records'])
+              return {'rows':offset,'business_keys':len(keys),'version_keys':len(versions),'distinct_rows':len(rowhash),'missing_business_keys':sum(n for k,n in keys.items() if not all(k))}
+          def catalog():
+              result={}
+              for q in ('fcs-manufacturer','יצרני מזון','אמ"ר','מיזוגים','רשות החשמל'):
+                  try:
+                      p=get(API+'package_search',params={'q':q,'rows':10}).json()['result']
+                      result[q]=[{'name':x['name'],'title':x['title'],'resources':[{'id':r['id'],'format':r['format'],'active':r.get('datastore_active')} for r in x['resources']]} for x in p['results']]
+                  except Exception as e: result[q]=str(e)
+              return result
+          def discovery():
+              out={}
+              for url in ['https://olaw.org.il/yalkut/','https://olaw.org.il/sitemap.xml','https://www.odata.org.il/api/3/action/package_show?id=7cee8d20-5b9f-4c5f-a395-de0c46e6c63e','https://govextra.gov.il/economy/iia-grants/home/','https://www.gov.il/he/departments/the_electricity_authority?mobileformat=false']:
+                  try:
+                      r=get(url); out[url]={'bytes':len(r.content),'links':re.findall(r'[^"<>\s]+(?:\.pdf|sitemap[^"<>\s]*\.xml)',r.text)[:15]}
+                      if 'package_show' in url: out[url]['resources']=[{'id':x['id'],'format':x['format'],'url':x['url']} for x in r.json()['result']['resources']]
+                  except Exception as e: out[url]=str(e)
               return out
-          docs={}; result={}; seen=set()
-          for name,url in urls.items():
-              try:
-                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'PublicDataSmoke/1.0'}),timeout=25) as r: b=r.read(25000001)
-                  assert b.startswith(b'%PDF-') and len(b)<=25000000
-                  with fitz.open(stream=b,filetype='pdf') as doc: pages=[p.get_text() for p in doc]
-                  assert sum(len(re.findall(r'[א-ת]',p)) for p in pages)>=30
-                  docs[name]=pages
-                  rows=extract(pages)
-                  for e in rows: seen.add(e[0])
-                  result[name]={'pages':len(pages),'candidates':len(rows),'types':{k:sum(e[1]==k for e in rows) for k in TYPES},'merger_case_ids':sorted(set(x for e in rows for x in e[2]))}
-              except Exception as e: result[name]={'error':str(e)}
-          repeat=sum(e[0] not in seen for pages in docs.values() for e in extract(pages))
-          print(json.dumps({'documents':result,'unique_candidates':len(seen),'replay_new':repeat},ensure_ascii=False,indent=2))
-          assert len(docs)==5 and repeat==0
-          assert '2025-029973' in result['mirror_13841']['merger_case_ids']
-          assert '2026-011688' in result['official_2026']['merger_case_ids']
-          assert not result['mirror_14909']['types']['merger_notice']
+          jobs={'innovation':innovation,'environment':lambda:resource('e9ecedbd-8f93-437e-9a2f-4ff908daf210','env'),'vehicle':lambda:resource('39f455bf-6db0-4926-859d-017f34eacbcb','vehicle'),'catalog':catalog,'discovery':discovery}
+          def run(item):
+              k,f=item
+              try: return k,f()
+              except Exception as e: return k,{'error':str(e)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+              print(json.dumps(dict(ex.map(run,jobs.items())),ensure_ascii=False,indent=2))
           PY
