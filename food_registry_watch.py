@@ -1,8 +1,9 @@
 """Public-source food registry monitor. No Monday, private lists or natural-person identifiers."""
-import argparse, datetime as dt, hashlib, json, os, re, tempfile, unicodedata
+import argparse, datetime as dt, hashlib, json, os, re, tempfile, unicodedata, time
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 SOURCES = {
     "manufacturers": ("fcs-manufacturer", "9c55a7dd-3b92-4141-811c-5e30cc74a8a4", {"_id","license","title","ProductActivityFoodType","accountType","city","Addr","gmpstatuscode","expire_date"},3000),
@@ -24,7 +25,16 @@ def source_url(src):
     slug,rid,_,_=SOURCES[src];return f"https://data.gov.il/he/datasets/ministry-health/{slug}/{rid}"
 def get(action,params):
     req=Request(API+action+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"NEWS-food-registry-monitor/1.0"})
-    with urlopen(req,timeout=25) as res: raw=res.read(30_000_001)
+    for attempt in range(3):
+        try:
+            with urlopen(req,timeout=25) as res: raw=res.read(30_000_001)
+            break
+        except HTTPError as exc:
+            if exc.code not in (429,500,502,503,504) or attempt==2: raise
+            time.sleep(2*(attempt+1))
+        except URLError:
+            if attempt==2: raise
+            time.sleep(2*(attempt+1))
     if len(raw)>30_000_000: raise ValueError("oversize response")
     obj=json.loads(raw)
     if obj.get("success") is not True or not isinstance(obj.get("result"),dict): raise ValueError("invalid API response")
@@ -147,7 +157,7 @@ def main():
             health[src]={"status":"baseline" if old is None else "ok","raw_count":len(rows),"corporate_count":len(cur),"pending":len(new["pending"]),"confirmed_new":len(events)}
         except Exception as exc:
             # Do not log raw response or private data.
-            health[src]={"status":"failed","error_type":type(exc).__name__,"reason":str(exc)[:160] if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError) else "fetch/parse failed"};failed=True
+            health[src]={"status":"failed","error_type":type(exc).__name__,"reason":str(exc)[:160] if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError) else ("HTTP "+str(exc.code) if isinstance(exc,HTTPError) else "fetch/parse failed")};failed=True
     report={"checked_at":stamp,"sources":health,"shadow":True}
     atomic(Path("food_registry_health.json"),report)
     if not args.probe: atomic(Path("food_registry_events.json"),{"checked_at":stamp,"events":[e for e in confirmed if e["priority"] in ("high","review")]})
