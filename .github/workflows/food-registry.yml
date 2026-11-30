@@ -6,12 +6,14 @@ on:
   pull_request:
     paths:
       - food_registry_watch.py
+      - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
   push:
     branches: [main]
     paths:
       - food_registry_watch.py
+      - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
 permissions:
@@ -40,6 +42,10 @@ jobs:
           else
             python food_registry_watch.py
           fi
+      - name: Dated archive comparison (read-only PR audit)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python food_registry_backtest.py
       - name: Persist successful per-source state
         if: ${{ always() && steps.scan.outcome != 'skipped' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         run: |
@@ -61,6 +67,7 @@ jobs:
           path: |
             food_registry_health.json
             food_registry_events.json
+            food_registry_backtest.json
           retention-days: 14
           if-no-files-found: warn
       - name: Surface unsuccessful downloads
