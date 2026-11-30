@@ -51,4 +51,15 @@ class FoodTests(unittest.TestCase):
         r={k:1 for k in fields}
         def fetch(action,params):return {"total":3000,"records":[r,r],"fields":[{"id":k} for k in fields]}
         with self.assertRaises(ValueError):f.download("manufacturers",fetch)
+    def test_portal_partial(self):
+        def fetch(method,payload=None):
+            return {"totalRows":4909,"pageNumber":0,"manufactors":[]}
+        with self.assertRaises(ValueError):f.download_manufacturers(fetch)
+    def test_portal_labels(self):
+        self.assertEqual(f.portal_labels([{"key":5,"value":"לחם"}]),["לחם"])
+    def test_group_addition(self):
+        a={**row(),"product_groups":["לחם"]}
+        b={**a,"product_groups":["לחם","עוגות"]}
+        events=f.candidates("manufacturers",{"1":a},{"1":b},T2,set())
+        self.assertEqual([x["event_type"] for x in events],["licensed_product_group_added"])
 if __name__=="__main__":unittest.main()
