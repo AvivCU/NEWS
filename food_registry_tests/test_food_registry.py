@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 import food_registry_watch as f
 T1="2026-11-01T06:00:00+00:00"
 T2="2026-11-02T06:00:00+00:00"
@@ -80,4 +82,25 @@ class FoodTests(unittest.TestCase):
     def test_real_nested_fields(self):
         self.assertEqual(f.portal_labels([{"productActivityFoodType":"אחסון"}]),["אחסון"])
         self.assertEqual(f.portal_labels([{"code":123,"productName":"גלידה"}]),["גלידה"])
+    def test_durable_outbox_and_stale_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            current={"1":row(),"2":row("אשדוד",site="2")}
+            s,_=f.transition("manufacturers",self.base(),current,5001,T2)
+            s,confirmed=f.transition("manufacturers",s,current,5001,T3)
+            f.atomic(root/"manufacturers.json",s)
+            a=f.build_outbox(root,{"manufacturers":{"status":"ok"}},T3)
+            b=f.build_outbox(root,{"manufacturers":{"status":"failed"}},"2026-11-04T06:00:00+00:00")
+            self.assertEqual(len(a["events"]),1)
+            self.assertEqual(a["events"],b["events"])
+            self.assertEqual(b["sources"]["manufacturers"]["last_success_at"],T3)
+            self.assertEqual(b["sources"]["manufacturers"]["status"],"failed")
+            self.assertFalse(b["events"][0]["eligible_for_monday"])
+            self.assertEqual(f.build_outbox(root,{},"2026-12-05T06:00:00+00:00")["events"],[])
+    def test_outbox_does_not_include_unconfirmed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            s,_=f.transition("manufacturers",self.base(),{"1":row(),"2":row("אשדוד",site="2")},5001,T2)
+            f.atomic(root/"manufacturers.json",s)
+            self.assertEqual(f.build_outbox(root,{},T2)["events"],[])
 if __name__=="__main__":unittest.main()

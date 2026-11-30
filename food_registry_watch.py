@@ -238,6 +238,33 @@ def transition(src,previous,cur,raw_count,stamp):
     cutoff=dt.datetime.fromisoformat(stamp)-dt.timedelta(days=90)
     history=[e for e in history+confirmed if dt.datetime.fromisoformat(e["observed_at"])>=cutoff]
     return {"version":1,"raw_count":raw_count,"records":cur,"seen":sorted(known|{r["identity"] for r in cur.values()}),"pending":pending,"events":history,"checked_at":stamp},confirmed
+def build_outbox(root,health,stamp):
+    """Durable 30-day handoff for private consumers; never a direct Monday lead."""
+    cutoff=dt.datetime.fromisoformat(stamp)-dt.timedelta(days=30)
+    batches={};sources={}
+    for src in SOURCES:
+        path=root/(src+".json")
+        meta={"status":health.get(src,{}).get("status","unknown"),"last_success_at":None}
+        try:
+            if path.exists():
+                state=json.loads(path.read_text(encoding="utf8"))
+                if state.get("version")!=1:raise ValueError("unknown outbox source state")
+                meta["last_success_at"]=state["checked_at"]
+                for e in state["events"]:
+                    confirmed=e.get("confirmed_observed_at")
+                    if not confirmed or e["priority"] not in ("high","review"):continue
+                    if dt.datetime.fromisoformat(e["observed_at"])<cutoff:continue
+                    # Group only within the same confirmed day; unrelated future changes stay distinct.
+                    batches.setdefault((src,confirmed[:10]),[]).append(e)
+        except (OSError,ValueError,KeyError,TypeError):
+            meta["status"]="state_unreadable"
+        sources[src]=meta
+    items=[]
+    for _,events in sorted(batches.items()):
+        items.extend(coalesce(sorted(events,key=lambda e:(e["observed_at"],e["registry_id"],e["event_type"],e["event_id"]))))
+    items.sort(key=lambda e:(e["observed_at"],e["event_id"]))
+    return {"schema_version":1,"generated_at":stamp,"retention_days":30,"mode":"shadow_review_only","sources":sources,"events":items}
+
 def main():
     p=argparse.ArgumentParser();p.add_argument("--root",type=Path,default=Path("state/food_registry"));p.add_argument("--probe",action="store_true");args=p.parse_args()
     stamp=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds");health={};failed=False;confirmed=[]
@@ -255,5 +282,6 @@ def main():
     report={"checked_at":stamp,"sources":health,"shadow":True}
     atomic(Path("food_registry_health.json"),report)
     if not args.probe: atomic(Path("food_registry_events.json"),{"checked_at":stamp,"events":coalesce([e for e in confirmed if e["priority"] in ("high","review")])})
+    if not args.probe:atomic(args.root/"outbox.json",build_outbox(args.root,health,stamp))
     print(json.dumps(report,ensure_ascii=False));return int(failed)
 if __name__=="__main__":raise SystemExit(main())

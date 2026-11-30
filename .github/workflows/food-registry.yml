@@ -1,7 +1,9 @@
 name: MOH food registry monitor
 on:
   schedule:
-    - cron: '17 5 * * *'
+    # After observed importer publication (04:12 UTC); before Rosario afternoon candidate queue.
+    # Saturday's run feeds the Saturday-night lead cycle; Sunday 05:52 IL backup cannot see Sunday's later publication.
+    - cron: '47 4 * * *'
   workflow_dispatch:
   pull_request:
     paths:
@@ -61,8 +63,12 @@ jobs:
             git add state/food_registry
             if ! git diff --cached --quiet; then
               git commit -m "chore: update food registry public corporate state [skip ci]"
-              git pull --rebase origin main
-              git push origin HEAD:main
+              for attempt in 1 2 3; do
+                git pull --rebase origin main || exit 1
+                if git push origin HEAD:main; then exit 0; fi
+                sleep $((attempt * 5))
+              done
+              exit 1
             fi
           fi
       - name: Advisory TASE classification (aggregate only)
