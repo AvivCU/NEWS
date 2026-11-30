@@ -34,7 +34,11 @@ def main():
             try:
                 current=f.download(src);new=f.canonical(src,current)
                 ev=f.candidates(src,old,new,stamp,{r["identity"] for r in old.values()})
-                meaningful=[e for e in ev if e["priority"] in ("high","review")]
+                if src=="manufacturers":
+                    # Old CKAN and new portal classify activities differently. Compare presence only; do not claim category/metadata changes across schemas.
+                    ev=[e for e in ev if e["event_type"] in ("manufacturer_license_first_observed","additional_site_observed","possible_reissue","registration_not_observed")]
+                    info["cross_schema_limit"]="Licence presence only; identity/address formatting and issuance date require verification"
+                meaningful=f.coalesce([e for e in ev if e["priority"] in ("high","review")])
                 meaningful.sort(key=lambda e:(e["priority"]!="high",e["event_type"],e["company_name"]))
                 counts={}
                 for e in ev:counts[e["event_type"]]=counts.get(e["event_type"],0)+1

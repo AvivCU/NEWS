@@ -51,4 +51,33 @@ class FoodTests(unittest.TestCase):
         r={k:1 for k in fields}
         def fetch(action,params):return {"total":3000,"records":[r,r],"fields":[{"id":k} for k in fields]}
         with self.assertRaises(ValueError):f.download("manufacturers",fetch)
+    def test_portal_partial(self):
+        def fetch(method,payload=None):
+            return {"totalRows":4909,"pageNumber":0,"manufactors":[]}
+        with self.assertRaises(ValueError):f.download_manufacturers(fetch)
+    def test_portal_labels(self):
+        self.assertEqual(f.portal_labels([{"key":5,"value":"לחם"}]),["לחם"])
+    def test_group_addition(self):
+        a={**row(),"product_groups":["לחם"]}
+        b={**a,"product_groups":["לחם","עוגות"]}
+        events=f.candidates("manufacturers",{"1":a},{"1":b},T2,set())
+        self.assertEqual([x["event_type"] for x in events],["licensed_product_group_added"])
+    def test_same_site_many_licences(self):
+        old={"1":row()}
+        new={**old,"2":row("אשדוד",site="2"),"3":row("אשדוד",site="2")}
+        events=f.coalesce(f.candidates("manufacturers",old,new,T2,set()))
+        self.assertEqual(len(events),1)
+        self.assertEqual(events[0]["registry_ids"],["2","3"])
+        self.assertEqual(len(events[0]["evidence"]),2)
+    def test_site_with_no_activity_not_high(self):
+        old={"1":row()}
+        new={**old,"2":{**row("אשדוד",site="2"),"activity":[]}}
+        self.assertNotEqual(f.candidates("manufacturers",old,new,T2,set())[0]["priority"],"high")
+    def test_existing_city_not_high(self):
+        old={"1":row(),"2":row("אשדוד",site="2")}
+        new={**old,"3":row("אשדוד",site="3")}
+        self.assertNotEqual(f.candidates("manufacturers",old,new,T2,set())[0]["priority"],"high")
+    def test_real_nested_fields(self):
+        self.assertEqual(f.portal_labels([{"productActivityFoodType":"אחסון"}]),["אחסון"])
+        self.assertEqual(f.portal_labels([{"code":123,"productName":"גלידה"}]),["גלידה"])
 if __name__=="__main__":unittest.main()

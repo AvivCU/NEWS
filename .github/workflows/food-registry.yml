@@ -1,11 +1,14 @@
 name: MOH food registry monitor
 on:
   schedule:
-    - cron: '37 3 * * *'
+    - cron: '17 5 * * *'
   workflow_dispatch:
   pull_request:
     paths:
       - food_registry_watch.py
+      - food_registry_tase_screen.py
+      - food_registry_probe.py
+      - food_registry_browser_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -13,6 +16,9 @@ on:
     branches: [main]
     paths:
       - food_registry_watch.py
+      - food_registry_tase_screen.py
+      - food_registry_probe.py
+      - food_registry_browser_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -24,7 +30,7 @@ concurrency:
 jobs:
   monitor:
     if: vars.FOOD_REGISTRY != 'off'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -59,6 +65,14 @@ jobs:
               git push origin HEAD:main
             fi
           fi
+      - name: Advisory TASE classification (aggregate only)
+        if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.scan.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          TASE_API_KEY: ${{ secrets.RNEWS_TASE_2026 }}
+        run: |
+          python food_registry_tase_screen.py --registry "$RUNNER_TEMP/food_tase_registry.json" --output "$RUNNER_TEMP/food_tase_review.json"
       - name: Upload diagnostic report and newly confirmed candidates
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,6 +81,7 @@ jobs:
           path: |
             food_registry_health.json
             food_registry_events.json
+            food_registry_tase_status.json
             food_registry_backtest.json
           retention-days: 14
           if-no-files-found: warn
