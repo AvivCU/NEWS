@@ -10,6 +10,7 @@ SOURCES = {
     "importers": ("fcs-importers", "31c36cee-80e1-482e-9661-7539c4b27c1b", {"_id","Regnum","importer_name","Address","importer_type_name","naut_description","Trust_description","tz"},2000),
 }
 API="https://data.gov.il/api/3/action/"
+PORTAL="https://registries.health.gov.il/api/FoodManufacturers/"
 def clean(v): return " ".join(unicodedata.normalize("NFKC",str(v if v is not None else "")).replace("\u200e","").replace("\u200f","").split())
 def norm(v): return re.sub(r"[^\w\s]","",clean(v).replace("ייצור","יצור")).casefold()
 def key(v):
@@ -22,6 +23,7 @@ def hp(v):
     return s if sum((int(c)*(1+i%2))//10+(int(c)*(1+i%2))%10 for i,c in enumerate(s))%10==0 else ""
 def digest(v): return hashlib.sha256(json.dumps(v,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 def source_url(src):
+    if src=="manufacturers":return "https://registries.health.gov.il/FoodManufacturers"
     slug,rid,_,_=SOURCES[src];return f"https://data.gov.il/he/datasets/ministry-health/{slug}/{rid}"
 def get(action,params):
     req=Request(API+action+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"NEWS-food-registry-monitor/1.0"})
@@ -39,7 +41,66 @@ def get(action,params):
     obj=json.loads(raw)
     if obj.get("success") is not True or not isinstance(obj.get("result"),dict): raise ValueError("invalid API response")
     return obj["result"]
+def portal_request(method,payload=None):
+    req=Request(PORTAL+method,data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Accept":"application/json","Content-Type":"application/json","User-Agent":"NEWS-food-registry-monitor/2.0","Origin":"https://registries.health.gov.il","Referer":"https://registries.health.gov.il/FoodManufacturers"})
+    for attempt in range(3):
+        try:
+            with urlopen(req,timeout=45) as res: raw=res.read(35_000_001)
+            break
+        except HTTPError as exc:
+            if exc.code not in (429,500,502,503,504) or attempt==2:raise
+            time.sleep(2*(attempt+1))
+        except URLError:
+            if attempt==2:raise
+            time.sleep(2*(attempt+1))
+    if len(raw)>35_000_000:raise ValueError("oversize portal response")
+    obj=json.loads(raw)
+    if not isinstance(obj,dict) or obj.get("returnObject") is None:raise ValueError("invalid portal envelope")
+    return obj["returnObject"]
+
+def portal_labels(values,lookup=None):
+    if not isinstance(values,list):raise ValueError("portal activities/groups not list")
+    result=[]
+    for x in values:
+        if isinstance(x,str): label=x
+        elif isinstance(x,int):label=(lookup or {}).get(x,str(x))
+        elif isinstance(x,dict):
+            label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc") if isinstance(x.get(k),str) and x[k].strip()),None)
+            if label is None:
+                ident=next((x[k] for k in ("key","id","code","productGroupCode","productActivityCode") if type(x.get(k))==int),None)
+                if ident is None:raise ValueError("unknown nested portal schema: "+",".join(sorted(x.keys())))
+                label=(lookup or {}).get(ident,str(ident))
+        else:raise ValueError("unexpected activity value type")
+        if clean(label):result.append(clean(label))
+    return sorted(set(result))
+
+def download_manufacturers(fetch=portal_request):
+    payload={"isDescending":False,"maxResult":20,"pageNumber":0,"gmpPermit":2}
+    sample=fetch("GetManufactors",payload)
+    total=sample.get("totalRows")
+    if type(total)!=int or not 3000<=total<=50000:raise ValueError("invalid portal total")
+    full=fetch("GetManufactors",{**payload,"maxResult":total})
+    rows=full.get("manufactors")
+    if full.get("totalRows")!=total or full.get("pageNumber")!=0 or not isinstance(rows,list) or len(rows)!=total:raise ValueError("partial or unstable portal result")
+    cities={x["key"]:x["value"] for x in fetch("GetCities")}
+    groups={x["key"]:x["value"] for x in fetch("GetProductsGroups")}
+    seen=set();result=[]
+    for r in rows:
+        required={"seq","manufacturerName","licenseNum","fullAddress","cityCode","gmpStatusCode","productActivities","productGroups"}
+        if not required<=r.keys():raise ValueError("portal schema drift")
+        seq=key(r["seq"])
+        if seq in seen:raise ValueError("duplicate portal sequence")
+        seen.add(seq)
+        city=clean(r.get("city")) or clean(cities.get(r["cityCode"])) or str(r["cityCode"])
+        acts=portal_labels(r["productActivities"]);pg=portal_labels(r["productGroups"],groups)
+        # Legacy archive lacks comparable group taxonomy. Keep groups separate.
+        result.append({"_id":seq,"license":r["licenseNum"],"title":r["manufacturerName"],"Addr":r["fullAddress"],"city":city,"accountType":"","ProductActivityFoodType":";".join(acts),"product_groups":pg,"gmpstatuscode":r["gmpStatusCode"],"expire_date":"","portal":True})
+    if fetch("GetManufactors",payload).get("totalRows")!=total:raise ValueError("portal total changed")
+    return result
+
 def download(src,fetch=get):
+    if src=="manufacturers" and fetch is get:return download_manufacturers()
     _,rid,fields,minimum=SOURCES[src]
     params={"resource_id":rid,"limit":500,"sort":"_id asc","include_total":"true"}
     rows=[];seen=set();total=None
@@ -67,6 +128,7 @@ def canonical(src,rows):
             address=norm(row["Addr"]);city=clean(row["city"])
             v={"name":name,"identity":norm(name),"city":city,"site":digest([norm(city),address]) if address and city else "",
                "type":clean(row["accountType"]),"activity":activities(row["ProductActivityFoodType"]),"gmp":clean(row["gmpstatuscode"])}
+            if row.get("portal"):v["product_groups"]=sorted({norm(x) for x in row["product_groups"] if norm(x)})
         else:
             k=key(row["Regnum"]);name=clean(row["importer_name"]);corp=hp(row["tz"])
             if not corp or not re.search(r'בע[״"׳\x27]?מ(?:\s|$|\))',name): continue
@@ -91,9 +153,9 @@ def candidates(src,old,new,stamp,known):
                 same=any(b["site"] and b["site"]==r["site"] for r in related)
                 # Conservatively require two cities and an unchanged surviving licence.
                 surviving=any(i in new and new[i]["identity"]==r["identity"]==b["identity"] and r["site"] and new[i]["site"]==r["site"] and b["site"] and norm(r["city"])!=norm(b["city"]) for i,r in old.items())
-                kind=norm(b["type"])
+                kind=norm(b["type"]+" "+" ".join(b["activity"]))
                 if same: add(k,"possible_reissue","low",None,b,"Same licensed site; possible reissue")
-                elif surviving and ("מפעל" in kind or "מחסן" in kind or "יצור" in kind):
+                elif surviving:
                     add(k,"additional_site_observed","high",None,b,"Additional licensed site in another city; verify actual expansion")
                 else: add(k,"manufacturer_license_first_observed","low" if b["identity"] in known else "review",None,b,"First observed licence, issuance date unknown")
             else:
@@ -104,6 +166,10 @@ def candidates(src,old,new,stamp,known):
             aa,bb=set(a["activity"]),set(b["activity"])
             if aa and aa<bb: add(k,"licensed_activity_added","high",a,b,"Additional distinct licensed activity; verify materiality")
             elif aa and bb and aa!=bb: add(k,"licensed_activity_changed","review",a,b,"Possible wording or classification change")
+            if "product_groups" in a and "product_groups" in b:
+                ga,gb=set(a["product_groups"]),set(b["product_groups"])
+                if ga and ga<gb:add(k,"licensed_product_group_added","high",a,b,"Additional product group in official licence; verify materiality")
+                elif ga and gb and ga!=gb:add(k,"licensed_product_group_changed","review",a,b,"Product group classification changed")
             if a["gmp"]=="0" and b["gmp"]=="1": add(k,"gmp_status_changed","review",a,b,"GMP code changed, verify validity")
             if a["site"] and b["site"] and a["site"]!=b["site"]: add(k,"site_address_changed","low",a,b,"Address changed; not proof of expansion")
         else:
