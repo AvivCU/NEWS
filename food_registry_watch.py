@@ -66,7 +66,7 @@ def portal_labels(values,lookup=None):
         if isinstance(x,str): label=x
         elif isinstance(x,int):label=(lookup or {}).get(x,str(x))
         elif isinstance(x,dict):
-            label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc") if isinstance(x.get(k),str) and x[k].strip()),None)
+            label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc","productActivityFoodType","productGroupFoodType","productGroupDescription","productGroupDescHeb") if isinstance(x.get(k),str) and x[k].strip()),None)
             if label is None:
                 ident=next((x[k] for k in ("key","id","code","productGroupCode","productActivityCode") if type(x.get(k))==int),None)
                 if ident is None:raise ValueError("unknown nested portal schema: "+",".join(sorted(x.keys())))
