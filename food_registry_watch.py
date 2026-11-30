@@ -60,6 +60,7 @@ def portal_request(method,payload=None):
     return obj["returnObject"]
 
 def portal_labels(values,lookup=None):
+    if values is None:return []
     if not isinstance(values,list):raise ValueError("portal activities/groups not list")
     result=[]
     for x in values:
@@ -67,6 +68,9 @@ def portal_labels(values,lookup=None):
         elif isinstance(x,int):label=(lookup or {}).get(x,str(x))
         elif isinstance(x,dict):
             label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc","productActivityFoodType","productGroupFoodType","productGroupDescription","productGroupDescHeb") if isinstance(x.get(k),str) and x[k].strip()),None)
+            if label is None and len(x)==1 and isinstance(next(iter(x.values())),str):
+                label=next(iter(x.values()))
+            if label is None and all(v is None or v=="" for v in x.values()):continue
             if label is None:
                 ident=next((x[k] for k in ("key","id","code","productGroupCode","productActivityCode") if type(x.get(k))==int),None)
                 if ident is None:raise ValueError("unknown nested portal schema: "+",".join(sorted(x.keys())))
@@ -85,6 +89,8 @@ def download_manufacturers(fetch=portal_request):
     if full.get("totalRows")!=total or full.get("pageNumber")!=0 or not isinstance(rows,list) or len(rows)!=total:raise ValueError("partial or unstable portal result")
     cities={x["key"]:x["value"] for x in fetch("GetCities")}
     groups={x["key"]:x["value"] for x in fetch("GetProductsGroups")}
+    shapes={field:sorted({",".join(sorted(x.keys())) if isinstance(x,dict) else type(x).__name__ for r in rows for x in (r.get(field) or [])}) for field in ("productActivities","productGroups")}
+    print(json.dumps({"portal_nested_schemas":shapes},ensure_ascii=False),flush=True)
     seen=set();result=[]
     for r in rows:
         required={"seq","manufacturerName","licenseNum","fullAddress","cityCode","gmpStatusCode","productActivities","productGroups"}
