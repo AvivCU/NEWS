@@ -29,9 +29,11 @@ class FoodTests(unittest.TestCase):
     def test_partial(self):
         with self.assertRaises(ValueError):f.transition("manufacturers",self.base(),{},4000,T2)
     def test_transient(self):
-        new={"1":row(),"2":row("אשדוד",site="2")}
-        s,_=f.transition("manufacturers",self.base(),new,5001,T2)
-        _,e=f.transition("manufacturers",s,{"1":row()},5000,T3)
+        baseline={"1":row(),**{str(i):{**row(),"identity":str(i),"name":"fixture "+str(i)} for i in range(10,30)}}
+        base,_=f.transition("manufacturers",None,baseline,5000,T1)
+        new={**baseline,"2":row("אשדוד",site="2")}
+        s,_=f.transition("manufacturers",base,new,5001,T2)
+        _,e=f.transition("manufacturers",s,baseline,5000,T3)
         self.assertEqual(e,[])
     def test_private_identifier(self):
         self.assertEqual(f.hp("123456782"),"")
