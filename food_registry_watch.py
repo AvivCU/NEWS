@@ -67,7 +67,7 @@ def portal_labels(values,lookup=None):
         if isinstance(x,str): label=x
         elif isinstance(x,int):label=(lookup or {}).get(x,str(x))
         elif isinstance(x,dict):
-            label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc","productActivityFoodType","productGroupFoodType","productGroupDescription","productGroupDescHeb") if isinstance(x.get(k),str) and x[k].strip()),None)
+            label=next((x[k] for k in ("value","name","description","productActivity","productActivityName","productGroup","productGroupName","activityName","groupName","productActivityDesc","productGroupDesc","productActivityFoodType","productGroupFoodType","productGroupDescription","productGroupDescHeb","productName") if isinstance(x.get(k),str) and x[k].strip()),None)
             if label is None and len(x)==1 and isinstance(next(iter(x.values())),str):
                 label=next(iter(x.values()))
             if label is None and all(v is None or v=="" for v in x.values()):continue
@@ -98,7 +98,8 @@ def download_manufacturers(fetch=portal_request):
         seq=key(r["seq"])
         if seq in seen:raise ValueError("duplicate portal sequence")
         seen.add(seq)
-        city=clean(r.get("city")) or clean(cities.get(r["cityCode"])) or str(r["cityCode"])
+        city=clean(r.get("city")) or clean(cities.get(r["cityCode"]))
+        if norm(city) in ("none","null","999","לא ידוע"):city=""
         acts=portal_labels(r["productActivities"]);pg=portal_labels(r["productGroups"],groups)
         # Legacy archive lacks comparable group taxonomy. Keep groups separate.
         result.append({"_id":seq,"license":r["licenseNum"],"title":r["manufacturerName"],"Addr":r["fullAddress"],"city":city,"accountType":"","ProductActivityFoodType":";".join(acts),"product_groups":pg,"gmpstatuscode":r["gmpStatusCode"],"expire_date":"","portal":True})
@@ -161,7 +162,7 @@ def candidates(src,old,new,stamp,known):
                 surviving=any(i in new and new[i]["identity"]==r["identity"]==b["identity"] and r["site"] and new[i]["site"]==r["site"] and b["site"] and norm(r["city"])!=norm(b["city"]) for i,r in old.items())
                 kind=norm(b["type"]+" "+" ".join(b["activity"]))
                 if same: add(k,"possible_reissue","low",None,b,"Same licensed site; possible reissue")
-                elif surviving:
+                elif surviving and b["activity"] and not any(norm(r["city"])==norm(b["city"]) for r in related):
                     add(k,"additional_site_observed","high",None,b,"Additional licensed site in another city; verify actual expansion")
                 else: add(k,"manufacturer_license_first_observed","low" if b["identity"] in known else "review",None,b,"First observed licence, issuance date unknown")
             else:
@@ -185,6 +186,27 @@ def candidates(src,old,new,stamp,known):
     for k,a in old.items():
         if k not in new: add(k,"registration_not_observed","low",a,None,"Record missing; not proof of closure")
     return events
+def coalesce(events):
+    """One review item per site and event family; retain every source licence."""
+    grouped={}
+    for e in events:
+        obj=e.get("after") or e.get("before") or {}
+        family=e["event_type"]
+        if family in ("licensed_activity_added","licensed_product_group_added","licensed_activity_changed","licensed_product_group_changed"):
+            family="licensed_scope_changed"
+        # Unknown site: never collapse across different licences.
+        site=obj.get("site") or (obj.get("identity") if e["source"]=="moh_food_importers" else e["registry_id"])
+        k=(e["source"],obj.get("identity",e["company_name"]),site,family)
+        if k not in grouped:
+            grouped[k]={**e,"event_family":family,"registry_ids":[e["registry_id"]],"evidence":[{"registry_id":e["registry_id"],"event_type":e["event_type"],"before":e["before"],"after":e["after"]}]}
+        else:
+            g=grouped[k]
+            if e["registry_id"] not in g["registry_ids"]:g["registry_ids"].append(e["registry_id"])
+            g["evidence"].append({"registry_id":e["registry_id"],"event_type":e["event_type"],"before":e["before"],"after":e["after"]})
+            if e["priority"]=="high":g["priority"]="high"
+    result=list(grouped.values())
+    for e in result:e["registry_ids"].sort()
+    return result
 def atomic(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",dir=path.parent,delete=False) as f:
@@ -232,6 +254,6 @@ def main():
             health[src]={"status":"failed","error_type":type(exc).__name__,"reason":str(exc)[:160] if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError) else ("HTTP "+str(exc.code) if isinstance(exc,HTTPError) else "fetch/parse failed")};failed=True
     report={"checked_at":stamp,"sources":health,"shadow":True}
     atomic(Path("food_registry_health.json"),report)
-    if not args.probe: atomic(Path("food_registry_events.json"),{"checked_at":stamp,"events":[e for e in confirmed if e["priority"] in ("high","review")]})
+    if not args.probe: atomic(Path("food_registry_events.json"),{"checked_at":stamp,"events":coalesce([e for e in confirmed if e["priority"] in ("high","review")])})
     print(json.dumps(report,ensure_ascii=False));return int(failed)
 if __name__=="__main__":raise SystemExit(main())
