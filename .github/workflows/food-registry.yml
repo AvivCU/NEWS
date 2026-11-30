@@ -7,6 +7,7 @@ on:
     paths:
       - food_registry_watch.py
       - food_registry_probe.py
+      - food_registry_browser_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -15,6 +16,7 @@ on:
     paths:
       - food_registry_watch.py
       - food_registry_probe.py
+      - food_registry_browser_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -48,6 +50,13 @@ jobs:
         if: github.event_name == 'pull_request'
         continue-on-error: true
         run: python food_registry_probe.py
+      - name: Browser-based public portal diagnostic (PR only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install chromium
+          python food_registry_browser_probe.py
       - name: Dated archive comparison (read-only PR audit)
         if: github.event_name == 'pull_request'
         continue-on-error: true
