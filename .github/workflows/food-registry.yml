@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - food_registry_watch.py
+      - food_registry_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -13,6 +14,7 @@ on:
     branches: [main]
     paths:
       - food_registry_watch.py
+      - food_registry_probe.py
       - food_registry_backtest.py
       - food_registry_tests/**
       - .github/workflows/food-registry.yml
@@ -42,6 +44,10 @@ jobs:
           else
             python food_registry_watch.py
           fi
+      - name: Discover official registry endpoints (PR only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python food_registry_probe.py
       - name: Dated archive comparison (read-only PR audit)
         if: github.event_name == 'pull_request'
         continue-on-error: true
