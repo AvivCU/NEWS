@@ -1,5 +1,5 @@
 import unittest
-from municipal_award_sources import collect, FIELDS, winner_state
+from municipal_award_sources import collect, FIELDS, winner_state, snapshot, fingerprint, compare
 class Test(unittest.TestCase):
     def test_winner(self):
         self.assertEqual(winner_state("טרם נקבע"),"no_confirmed_winner")
@@ -12,4 +12,13 @@ class Test(unittest.TestCase):
     def test_duplicate(self):
         def fetch(o,l):return {"total":2,"fields":[{"id":f} for f in FIELDS],"records":[{"_id":1}]}
         with self.assertRaises(ValueError):collect(fetch)
+    def test_same_url_mutation_and_reorder(self):
+        a={"1":{"winner":""},"2":{"winner":"A"}}
+        self.assertEqual(fingerprint(a),fingerprint(dict(reversed(list(a.items())))))
+        self.assertEqual(compare(a,{"1":{"winner":"B"},"2":{"winner":"A"}})["changed"],1)
+        with self.assertRaises(ValueError):compare(a,{})
+    def test_ambiguous_identity(self):
+        def r(n):return {"מספר מכרז":n,"שם מכרז":"example","זוכה במכרז":"example"}
+        self.assertEqual(set(snapshot([r("1"),r("1"),r(""),r("2")])),{"2"})
 if __name__=="__main__":unittest.main()
+
