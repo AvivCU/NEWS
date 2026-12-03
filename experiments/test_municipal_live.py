@@ -1,5 +1,5 @@
 import unittest
-from municipal_live import date,parse
+from municipal_live import date,parse,interactive_signals,coverage_status
 class TestMunicipal(unittest.TestCase):
     def test_dates(self):
         for s in ("16-02-26","2026-02-16","16/02/2026","16.02.26"):
@@ -17,4 +17,16 @@ class TestMunicipal(unittest.TestCase):
     def test_navigation(self):
         b,e,n,a=parse('<a href="?year=2026">2026</a><a href="https://other.org/protocols/">מכרזים</a>',"https://example.org/protocols/")
         self.assertEqual(n,["https://example.org/protocols/?year=2026"])
+    def test_mobile_rows(self):
+        raw='<table><tr><td>מספר מכרז 17/26</td><td>מהות המכרז שירות</td><td>שם הזוכה דוגמה</td></tr></table>'
+        self.assertEqual(len(parse(raw,"https://example.org/protocols/")[3]),1)
+    def test_coverage_not_certified(self):
+        self.assertEqual(coverage_status(0,{},0,set()),"access_unverified")
+        self.assertEqual(coverage_status(1,{},1,set()),"partial")
+        self.assertEqual(coverage_status(1,{},0,{"year_selector"}),"partial")
+        self.assertEqual(coverage_status(1,{},0,set()),"inventory_observed_not_independently_verified")
+    def test_interactive_controls(self):
+        self.assertEqual(interactive_signals('<button aria-label="הבא">→</button><select><option>2025</option><option>2026</option></select>'),{"interactive_pagination","year_selector"})
+        self.assertFalse(interactive_signals('<button disabled>הבא</button>'))
 if __name__=="__main__":unittest.main()
+
