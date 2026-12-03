@@ -40,7 +40,7 @@ def gazette():
     res=next(r for r in v["resources"] if r.get("name")=="נתוני הסורק")
     def index():
         raw=official_get(res["download_url"],10_000_000)
-        rows=list(csv.DictReader(io.StringIO(raw.decode("utf8-sig"))))
+        rows=list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
         if not rows or len(rows)!=int(v["change_summary"]["total_rows"]):raise ValueError("index_count")
         return rows
     rows=index(); second=index()
@@ -71,7 +71,8 @@ def haifa():
 
 def probe(item):
     name,fn=item
-    try:return {"source":name,"status":"observed",**fn()}
+    try:
+        r=fn();return {"source":name,"status":"partial" if "pdf_error" in r else "observed",**r}
     except Exception as e:return {"source":name,"status":"unverified","reason":type(e).__name__+":"+str(e)[:100]}
 
 if __name__=="__main__":
