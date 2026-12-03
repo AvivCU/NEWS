@@ -1,0 +1,20 @@
+name: Public municipal award source pilot
+on:
+  pull_request:
+    paths:
+      - 'experiments/municipal_award_sources.py'
+      - 'experiments/test_municipal_award_sources.py'
+      - '.github/workflows/municipal-award-sources.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s experiments -p test_municipal_award_sources.py -v
+      - run: python3 experiments/municipal_award_sources.py
