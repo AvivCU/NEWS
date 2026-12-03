@@ -1,0 +1,95 @@
+"""Independent read-only benchmark of public municipal listings; no private state."""
+import datetime as dt
+import json
+import re
+from urllib.parse import urljoin,urlsplit,unquote
+from concurrent.futures import ThreadPoolExecutor
+from bs4 import BeautifulSoup
+from municipal_http import Client
+
+SITES={
+ "ashdod":["https://www.ashdod.muni.il/he-il/אתר-העיר/פרוטוקולים/רשימת-פרוטוקולים-לפי-נושא/","https://www.ashdod.muni.il/he-il/אתר-העיר/פרוטוקולים/ועדת-מכרזי-השלושה/"],
+ "netanya":["https://www.netanya.muni.il/CityHall/transparency/CommitteesProtocols/Pages/Tenders.aspx"],
+ "rehovot":["https://www.rehovot.muni.il/protocols/"],
+ "modiin":["https://www.modiin.muni.il/modiinwebsite/ArticlePage.aspx?PageID=1214_3110"],
+ "haifa":["https://www.haifa.muni.il/city-and-muni/city-council/committees/auctions/"],
+ "hadera":["https://www.hadera.muni.il/protocols/"],
+}
+TOPIC=re.compile(r"מכרז|התקשר|פטור|שלושה|ועדת רכש|tender|procurement",re.I)
+DATE=re.compile(r"(?<!\d)(?:(20\d{2})-(\d{1,2})-(\d{1,2})|(\d{1,2})([./-])(\d{1,2})\5(20\d{2}|\d{2}))(?!\d)")
+LEGACY=re.compile(r"(?<!\d)(\d{1,2})[./](\d{1,2})[./](20\d{2}|\d{2})(?!\d)")
+NAV=re.compile(r"^(?:20\d{2}|הבא|next|»|\d{1,3})$|ארכיון|עמוד הבא",re.I)
+TODAY=dt.date.today()
+
+def date(s,enhanced):
+    m=(DATE if enhanced else LEGACY).search(s)
+    if not m:return None
+    try:
+        if not enhanced:d,mo,y=map(int,m.groups())
+        elif m[1]:y,mo,d=map(int,m.groups()[:3])
+        else:d,mo,y=int(m[4]),int(m[6]),int(m[7])
+        x=dt.date(y+2000 if y<100 else y,mo,d)
+        return x.isoformat() if dt.date(2015,1,1)<=x<=TODAY else None
+    except ValueError:return None
+
+def parse(raw,page):
+    soup=BeautifulSoup(raw,"html.parser")
+    base={}; improved={}; nav=[]; awards=set()
+    for a in soup.select("a[href]"):
+        u=urljoin(page,a["href"])
+        if urlsplit(u).hostname!=urlsplit(page).hostname or urlsplit(u).scheme!="https":continue
+        label=a.get_text(" ",strip=True); row=a.find_parent("tr")
+        context=" | ".join(c.get_text(" ",strip=True) for c in row.find_all(["td","th"],recursive=False)) if row else ""
+        decoded=unquote(u)
+        if re.search(r"\.pdf(?:$|\?)",decoded,re.I):
+            base[u]=date(label+" "+decoded,False)
+            improved[u]=date(label+" "+decoded+" "+context,True)
+        elif TOPIC.search(label) or (NAV.search(label) and urlsplit(u).path==urlsplit(page).path):
+            if u!=page and u not in nav:nav.append(u)
+    for table in soup.find_all("table"):
+        headers=[c.get_text(" ",strip=True) for c in table.select("th")]
+        if not headers:
+            first=table.find("tr");headers=[c.get_text(" ",strip=True) for c in first.find_all("td",recursive=False)] if first else []
+        if not any("שם הזוכה" in h for h in headers) or not any("מספר מכרז" in h for h in headers):continue
+        wi=next(i for i,h in enumerate(headers) if "שם הזוכה" in h)
+        ni=next(i for i,h in enumerate(headers) if "מספר מכרז" in h)
+        for row in table.select("tr"):
+            cells=[c.get_text(" ",strip=True) for c in row.find_all("td",recursive=False)]
+            if len(cells)>max(wi,ni) and re.fullmatch(r"\d{1,4}\s*/\s*(?:20)?\d{2}",cells[ni]) and cells[wi] and cells[wi] not in {"-","טרם נקבע"}:
+                awards.add(cells[ni]+"|"+cells[wi])
+    return base,improved,nav,awards
+
+def probe(item):
+    name,starts=item; client=Client(starts[0],budget=18)
+    report={"source":name,"pages":0,"errors":{}}
+    base={}; enriched={}; all_docs={}; all_awards=set(); visited=set()
+    queue=[(u,0) for u in starts]
+    while queue and len(visited)<10:
+        u,depth=queue.pop(0)
+        if u in visited:continue
+        visited.add(u)
+        try:
+            raw=client.get(u)
+            b,e,n,a=parse(raw,u)
+            report["pages"]+=1
+            if depth==0:base.update(b);enriched.update(e)
+            all_docs.update(e);all_awards.update(a)
+            if depth<2:
+                queue.extend((v,depth+1) for v in n[:6] if v not in visited and client.allowed_url(v))
+        except Exception as exc:
+            k=str(exc)[:60];report["errors"][k]=report["errors"].get(k,0)+1
+            if k in {"http_403","http_429","robots denied or unavailable"}:break
+    def latest(rows):return max((v for v in rows.values() if v),default=None)
+    report.update(baseline_pdf_links=len(base),baseline_dated=sum(bool(v) for v in base.values()),
+      same_pages_enriched_dated=sum(bool(v) for v in enriched.values()),baseline_latest=latest(base),
+      expanded_pdf_links=len(all_docs),expanded_dated=sum(bool(v) for v in all_docs.values()),
+      expanded_latest=latest(all_docs),extra_pdf_links=len(set(all_docs)-set(base)),
+      observed_2026_links=sum(bool(v and v.startswith("2026")) for v in all_docs.values()),
+      html_award_rows=len(all_awards),unvisited_routes=len({u for u,d in queue if u not in visited}),
+      requests=client.calls,coverage="unverified")
+    return report
+
+def main():
+    with ThreadPoolExecutor(max_workers=6) as pool:rows=list(pool.map(probe,SITES.items()))
+    print(json.dumps({"municipal_live":rows,"limitations":["Same starting pages for baseline, not the production crawler","HTTP HTML only: no proof of JS pagination completeness","PDF links are candidates, not verified decisions","No full historical backfill or private state updates"]},indent=2))
+if __name__=="__main__":main()
