@@ -1,6 +1,7 @@
 """Read-only public data quality pilot. Logs counts, not names or private data."""
 import datetime as dt
 import html
+import hashlib
 import json
 import re
 from collections import Counter
@@ -52,5 +53,36 @@ def analyze(rows):
       "rows_in_repeated_number_groups":sum(n for k,n in numbers.items() if k and n>1),
       "latest_source_update_field":max((str(r["תאריך עדכון"]) for r in rows if re.match(r"20\d\d-\d\d-\d\d",str(r["תאריך עדכון"]))),default=None),
       "limitations":["Winner field is a candidate, not verified signed award","Deadline and update date are not award date","No stable business identity validated across snapshots","No production writes"]}
+def snapshot(rows):
+    # Deliberately exclude ambiguous identifiers; no source row id is a business key.
+    counts=Counter(norm(r["מספר מכרז"]) for r in rows)
+    return {norm(r["מספר מכרז"]):{"subject":norm(r["שם מכרז"]),"winner":norm(r["זוכה במכרז"])}
+            for r in rows if norm(r["מספר מכרז"]) and counts[norm(r["מספר מכרז"])]==1}
+
+def fingerprint(s):
+    return hashlib.sha256(json.dumps(s,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def compare(old,new):
+    if not new or len(new)<len(old)*.8:raise ValueError("incomplete snapshot")
+    return {"changed":sum(k in old and old[k]!=v for k,v in new.items()),
+            "new":len(set(new)-set(old)),"missing_for_review":len(set(old)-set(new))}
+
+def benchmark():
+    rows=collect(); a=snapshot(rows)
+    if not a:raise ValueError("empty semantic scope")
+    # Same endpoint, independent full transport read, not a replay of saved bytes.
+    b=snapshot(collect()); live=compare(a,b)
+    # Controlled mutation of a separate copy of a public row: not a real award.
+    simulated={k:dict(v) for k,v in a.items()}
+    k=next(iter(simulated));simulated[k]["winner"]="SYNTHETIC_TEST_ONLY"
+    return {**analyze(rows),"unambiguous_snapshot_keys":len(a),
+            "second_snapshot_keys":len(b),"live_second_read":live,
+            "same_content_hash":fingerprint(a)==fingerprint(b),
+            "reordered_hash_same":fingerprint(a)==fingerprint(dict(reversed(list(a.items())))),
+            "controlled_same_url_mutation":compare(a,simulated),
+            "future_source_update_rows":sum(str(r["תאריך עדכון"])[:10]>dt.date.today().isoformat() for r in rows
+                 if re.match(r"20\d\d-\d\d-\d\d",str(r["תאריך עדכון"]))),
+            "scope_note":"Two immediate reads test reproducibility, not a multi-day change or stable identity across releases."}
 if __name__=="__main__":
-    print(json.dumps(analyze(collect()),ensure_ascii=False,indent=2))
+    print(json.dumps(benchmark(),ensure_ascii=False,indent=2))
+
