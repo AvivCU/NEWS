@@ -82,10 +82,28 @@ def parse(raw,page):
     awards.update(labelled_rows(soup))
     return base,improved,nav,awards
 
+def interactive_signals(raw):
+    soup=BeautifulSoup(raw,"html.parser")
+    signals=set()
+    for e in soup.select("button, [role=button], a[rel=next], input[type=button]"):
+        if e.has_attr("disabled") or e.get("aria-disabled")=="true":continue
+        labels=[e.get_text(" ",strip=True),e.get("aria-label",""),e.get("title",""),e.get("value","")]
+        if any(re.fullmatch(r"הבא|עמוד הבא|לעמוד הבא|טען עוד|הצג עוד|next(?: page)?|load more|show more|»|›",l.strip(),re.I) for l in labels):
+            if e.name!="a" or not e.get("href") or e["href"].startswith(("#","javascript:")):signals.add("interactive_pagination")
+    for e in soup.select("select"):
+        if sum(bool(re.fullmatch(r"20\d{2}",o.get_text(" ",strip=True))) for o in e.select("option"))>=2:
+            signals.add("year_selector")
+    return signals
+
+def coverage_status(pages, errors, unvisited, signals):
+    if not pages:return "access_unverified"
+    if errors or unvisited or signals:return "partial"
+    return "inventory_observed_not_independently_verified"
+
 def probe(item):
     name,starts=item; client=Client(starts[0],budget=18)
     report={"source":name,"pages":0,"errors":{},"labelled_rows_on_seed":0}
-    base={}; enriched={}; all_docs={}; all_awards=set(); visited=set()
+    base={}; enriched={}; all_docs={}; all_awards=set(); visited=set(); signals=set(); truncated=0
     queue=[(u,0) for u in starts]
     while queue and len(visited)<10:
         u,depth=queue.pop(0)
@@ -95,12 +113,16 @@ def probe(item):
             raw=client.get(u)
             b,e,n,a=parse(raw,u)
             report["pages"]+=1
+            signals.update(interactive_signals(raw))
             if depth==0:
                 base.update(b);enriched.update(e)
                 report["labelled_rows_on_seed"]+=len(labelled_rows(BeautifulSoup(raw,"html.parser")))
             all_docs.update(e);all_awards.update(a)
+            candidates=[v for v in n if v not in visited and client.allowed_url(v)]
             if depth<2:
-                queue.extend((v,depth+1) for v in n[:6] if v not in visited and client.allowed_url(v))
+                truncated+=max(0,len(candidates)-6)
+                queue.extend((v,depth+1) for v in candidates[:6])
+            else:truncated+=len(candidates)
         except Exception as exc:
             k=str(exc)[:60];report["errors"][k]=report["errors"].get(k,0)+1
             if k in {"http_403","http_429"} or k.startswith("robots_"):break
@@ -111,7 +133,8 @@ def probe(item):
       expanded_latest=latest(all_docs),extra_pdf_links=len(set(all_docs)-set(base)),
       observed_2026_links=sum(bool(v and v.startswith("2026")) for v in all_docs.values()),
       html_award_rows=len(all_awards),unvisited_routes=len({u for u,d in queue if u not in visited}),
-      requests=client.calls,coverage="unverified")
+      requests=client.calls,unfollowed_candidates=truncated,interactive_signals=sorted(signals))
+    report["coverage"]=coverage_status(report["pages"],report["errors"],report["unvisited_routes"]+truncated,signals)
     return report
 
 def main():
