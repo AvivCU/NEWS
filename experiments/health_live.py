@@ -16,10 +16,12 @@ NEWS={
     "zman":"https://www.zman.co.il/feed",
     "investing":"https://il.investing.com/rss/news.rss",
     "davar":"https://www.davar1.co.il/feed",
+    "control_ynet":"https://www.ynet.co.il/Integration/StoryRss6.xml",
+    "control_pc":"https://www.pc.co.il/feed/",
 }
 DATA={
-    "contractors":("4eb61bd6-18cf-4e7c-9f9c-e166dfa0a2d8",{"MISPAR_YESHUT","MISPAR_KABLAN","KOD_ANAF","SIVUG"}),
-    "environment":("e9ecedbd-8f93-437e-9a2f-4ff908daf210",{"Heter_Num","Heter_Name","Start_Date","End_Date"}),
+    "contractors":("4eb61bd6-18cf-4e7c-9f9c-e166dfa0a2d8",{"MISPAR_YESHUT","SHEM_YESHUT","MISPAR_KABLAN","KOD_ANAF","TEUR_ANAF","KVUTZA","SIVUG","TARICH_SUG","HEKEF","KABLAN_MUKAR","SHEM_YISHUV","TAARICH_KABLAN"}),
+    "environment":("e9ecedbd-8f93-437e-9a2f-4ff908daf210",{"Heter_Num","SugHeter","MifalName","Heter_Name","Start_Date","End_Date","Yishuv_Name","Machoz_Name"}),
 }
 MIRROR="https://www.over.org.il/api/v1/datasets/0dde8a32-552f-4f4f-bb68-686b1513914e/versions/latest"
 HOSTS={"data.gov.il","www.over.org.il","over.org.il","pub-63c02556dabd4956af9500eb8fe7198c.r2.dev","free-justice.openapi.gov.il"}
@@ -98,7 +100,7 @@ def news_probe(item):
 def regulatory_probe(item):
     name,(resource,required)=item
     report={"source":name,"rows":0,"total":None,"pages":0,"status":"failed","full_snapshot":False}
-    ids=set()
+    ids=set(); keys=set(); missing=0; repeated=0
     # Live full pagination up to 30 pages, with an explicit incomplete result if capped.
     try:
         for _ in range(30):
@@ -114,13 +116,23 @@ def regulatory_probe(item):
             batch={r["_id"] for r in rows}
             if len(batch)!=len(rows) or batch&ids: raise ValueError("duplicate_row_id")
             if not rows: raise ValueError("empty_page")
+            for r in rows:
+                cols=("MISPAR_KABLAN","KOD_ANAF") if name=="contractors" else ("Heter_Num","SugHeter","MifalName","Start_Date")
+                key=tuple(str(r.get(k) or "").strip() for k in cols)
+                mandatory=key if name=="contractors" else key[:3]
+                if not all(mandatory): missing+=1; continue
+                if key in keys: repeated+=1
+                keys.add(key)
             ids.update(batch); report["rows"]+=len(rows); report["pages"]+=1
             if report["rows"]>total: raise ValueError("count_exceeded")
             if report["rows"]==total:
+                check=json.loads(official_get("https://data.gov.il/api/3/action/datastore_search?"+urlencode({"resource_id":resource,"limit":1})))
+                if check.get("success") is not True or int(check["result"]["total"])!=total: raise ValueError("total_changed_after")
                 report["full_snapshot"]=True; report["status"]="ok"; break
             time.sleep(.6)
         else: report["status"]="partial_page_cap"
     except Exception as e: report["error"]=str(e)[:80]
+    report.update(missing_business_keys=missing,repeated_business_keys=repeated,unique_business_keys=len(keys))
     return report
 
 def gazette_probe():
