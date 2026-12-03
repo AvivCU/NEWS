@@ -163,7 +163,10 @@ class Text(HTMLParser):
             self.paragraphs[-1][1].append(s)
 
 def extract(raw):
-    p=Text(); p.feed(raw.decode("utf-8","replace"))
+    text=raw.decode("utf-8","replace")
+    if "cf-chl-" in text.lower() or re.search(r'"isAccessibleForFree"\s*:\s*(?:false|"false")',text,re.I):
+        return "", ""
+    p=Text(); p.feed(text)
     norm=lambda s: " ".join(s.split())
     primary=norm(" ".join("".join(t) for inside,t in p.paragraphs if inside))
     # Conservative fallback: explicit articleBody only, not arbitrary page text.
