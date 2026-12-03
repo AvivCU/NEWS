@@ -32,6 +32,25 @@ def date(s,enhanced):
         return x.isoformat() if dt.date(2015,1,1)<=x<=TODAY else None
     except ValueError:return None
 
+def labelled_rows(soup):
+    """Repeated row labels and accessible data-label cells; do not join unrelated rows."""
+    found=set()
+    for row in soup.select("tr, [role=row]"):
+        fields={}
+        for cell in row.find_all(["td","th"],recursive=False) or row.select("[role=cell]"):
+            label=cell.get("data-label") or cell.get("data-title") or ""
+            text=cell.get_text(" ",strip=True).strip("\u200e\u200f")
+            for field in ("מספר מכרז","מהות המכרז","שם הזוכה"):
+                if label.strip()==field:
+                    fields[field]=re.sub("^"+re.escape(field)+r"\s*[:：]?\s*","",text).strip()
+                elif text.startswith(field):
+                    fields[field]=text[len(field):].lstrip(" :：").strip()
+        num=re.sub(r"\s+","",fields.get("מספר מכרז",""))
+        winner=fields.get("שם הזוכה","")
+        if re.fullmatch(r"\d{1,4}/(?:20)?\d{2}",num) and fields.get("מהות המכרז") and winner not in {"","-","טרם נקבע","לא נקבע"}:
+            found.add(num+"|"+winner)
+    return found
+
 def parse(raw,page):
     soup=BeautifulSoup(raw,"html.parser")
     base={}; improved={}; nav=[]; awards=set()
@@ -60,11 +79,12 @@ def parse(raw,page):
             cells=[c.get_text(" ",strip=True).strip("\u200e\u200f") for c in row.select("td,[role=cell]")]
             if len(cells)>max(wi,ni) and re.fullmatch(r"\d{1,4}\s*/\s*(?:20)?\d{2}",cells[ni]) and cells[wi] and cells[wi] not in {"-","טרם נקבע"}:
                 awards.add(cells[ni]+"|"+cells[wi])
+    awards.update(labelled_rows(soup))
     return base,improved,nav,awards
 
 def probe(item):
     name,starts=item; client=Client(starts[0],budget=18)
-    report={"source":name,"pages":0,"errors":{}}
+    report={"source":name,"pages":0,"errors":{},"labelled_rows_on_seed":0}
     base={}; enriched={}; all_docs={}; all_awards=set(); visited=set()
     queue=[(u,0) for u in starts]
     while queue and len(visited)<10:
@@ -75,7 +95,9 @@ def probe(item):
             raw=client.get(u)
             b,e,n,a=parse(raw,u)
             report["pages"]+=1
-            if depth==0:base.update(b);enriched.update(e)
+            if depth==0:
+                base.update(b);enriched.update(e)
+                report["labelled_rows_on_seed"]+=len(labelled_rows(BeautifulSoup(raw,"html.parser")))
             all_docs.update(e);all_awards.update(a)
             if depth<2:
                 queue.extend((v,depth+1) for v in n[:6] if v not in visited and client.allowed_url(v))
