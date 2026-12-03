@@ -46,15 +46,18 @@ def parse(raw,page):
             improved[u]=date(label+" "+decoded+" "+context,True)
         elif TOPIC.search(label) or (NAV.search(label) and urlsplit(u).path==urlsplit(page).path):
             if u!=page and u not in nav:nav.append(u)
-    for table in soup.find_all("table"):
-        headers=[c.get_text(" ",strip=True) for c in table.select("th")]
-        if not headers:
-            first=table.find("tr");headers=[c.get_text(" ",strip=True) for c in first.find_all("td",recursive=False)] if first else []
+    for table in soup.select("table, [role=table], [role=grid]"):
+        header_rows=table.select("tr, [role=row]")
+        if not header_rows:continue
+        headers=[]
+        for hr in header_rows[:4]:
+            candidate=[c.get_text(" ",strip=True) for c in hr.select("th,td,[role=columnheader],[role=cell]")]
+            if any("שם הזוכה" in h for h in candidate) and any("מספר מכרז" in h for h in candidate):headers=candidate;break
         if not any("שם הזוכה" in h for h in headers) or not any("מספר מכרז" in h for h in headers):continue
         wi=next(i for i,h in enumerate(headers) if "שם הזוכה" in h)
         ni=next(i for i,h in enumerate(headers) if "מספר מכרז" in h)
-        for row in table.select("tr"):
-            cells=[c.get_text(" ",strip=True) for c in row.find_all("td",recursive=False)]
+        for row in header_rows:
+            cells=[c.get_text(" ",strip=True).strip("\u200e\u200f") for c in row.select("td,[role=cell]")]
             if len(cells)>max(wi,ni) and re.fullmatch(r"\d{1,4}\s*/\s*(?:20)?\d{2}",cells[ni]) and cells[wi] and cells[wi] not in {"-","טרם נקבע"}:
                 awards.add(cells[ni]+"|"+cells[wi])
     return base,improved,nav,awards
@@ -78,7 +81,7 @@ def probe(item):
                 queue.extend((v,depth+1) for v in n[:6] if v not in visited and client.allowed_url(v))
         except Exception as exc:
             k=str(exc)[:60];report["errors"][k]=report["errors"].get(k,0)+1
-            if k in {"http_403","http_429","robots denied or unavailable"}:break
+            if k in {"http_403","http_429"} or k.startswith("robots_"):break
     def latest(rows):return max((v for v in rows.values() if v),default=None)
     report.update(baseline_pdf_links=len(base),baseline_dated=sum(bool(v) for v in base.values()),
       same_pages_enriched_dated=sum(bool(v) for v in enriched.values()),baseline_latest=latest(base),
