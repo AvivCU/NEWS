@@ -1,28 +1,28 @@
 {
-  "updated_utc": "2026-11-22T12:23:09.013449+00:00",
+  "updated_utc": "2026-12-04T15:17:19.239384+00:00",
   "versions": {
     "tenders": {
-      "url": "https://mr.gov.il/ilgstorefront/medias/Tenders-01112026.zip?context=bWFzdGVyfHJvb3R8MjM5NzQxMXxhcHBsaWNhdGlvbi96aXB8aGYxL2g5YS85NDMyNzcxMTMzNDcwLnppcHxlMTA1NmYzODFjYmJmNzhhYTZhNDRjYWM3OGE3NDc5YjhiZjA4NzhmNDI4NWY3NWE4YmFkYjhiYzkyMDEzMmJm",
-      "first_seen_utc": "2026-11-22T11:28:32.219676+00:00",
-      "sha256": "94a61d607cccbbda7a50627087df4ef422cd99e6383f6aec15de9856cd3c2ba3",
-      "bytes": 2397411,
+      "url": "https://mr.gov.il/ilgstorefront/medias/Tenders-03122026.zip?context=bWFzdGVyfHJvb3R8MjQxNzM5MHxhcHBsaWNhdGlvbi96aXB8aDQzL2g2ZC85NDQ0OTE0MjAwNjA2LnppcHwzMjg4OWJkYWJkMjU3NjNiNTkyZjcxMTYyZDU5MGJjMmUxNDMxMWYwMGQ1ZTY5ZmI2ZjI1ODU2OTM1ZjhjMTg2",
+      "first_seen_utc": "2026-12-04T15:15:58.635891+00:00",
+      "sha256": "fa0a8b2192ea15d719a551a2414c49703040a9ee0bd0d40d34c45af35cad4dfa",
+      "bytes": 2417390,
       "entries": [
         {
           "name": "öîê Äïÿåëì_B.xls",
-          "uncompressed_bytes": 36364746
+          "uncompressed_bytes": 36646699
         }
       ],
       "snapshot_schema": 2
     },
     "exemptions": {
-      "url": "https://mr.gov.il/ilgstorefront/medias/Exemptions-01112026.zip?context=bWFzdGVyfHJvb3R8MjYyOTIzNTB8YXBwbGljYXRpb24vemlwfGgzYy9oYWIvOTQzMjc3MTg1NDM2Ni56aXB8ZWNjMDlkNjgyZGQ5MTMxZTdhYmQ2OTY5YTlhZDc4MjExZGZmYjEwZDRhYjcyMjNkYWRjZDRlMzk5YTgwMjQ0Mg",
-      "first_seen_utc": "2026-11-22T11:28:54.586777+00:00",
-      "sha256": "047daf1cd8acd1bece539c88b64ce1ad3c4ff22c1f90881414168667e2351de4",
-      "bytes": 26292350,
+      "url": "https://mr.gov.il/ilgstorefront/medias/Exemptions-03122026.zip?context=bWFzdGVyfHJvb3R8MjY0NTM4NjB8YXBwbGljYXRpb24vemlwfGhkYi9oNjQvOTQ0NDkxNTE1MDg3OC56aXB8YjY2NDNiM2U4MTg0MjBjYWRkNWJiNWFjNWRiYWFhYTk1OTJhMDk3MzMxYzI1NTk3MGVhZTAxZTE4Yzk2MjU3NQ",
+      "first_seen_utc": "2026-12-04T15:17:19.138726+00:00",
+      "sha256": "d76a864ad693f5753f534ab14b4727180d4c7f34185ca56a7abfe38f3f15465a",
+      "bytes": 26453860,
       "entries": [
         {
           "name": "öîê öêàÿëì_B.xls",
-          "uncompressed_bytes": 481951224
+          "uncompressed_bytes": 484856493
         }
       ],
       "snapshot_schema": 2
