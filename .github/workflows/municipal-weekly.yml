@@ -82,3 +82,13 @@ jobs:
               for k,v in r["totals"].items(): f.write("- "+k+": "+str(v)+"\n")
               for s in r["sites"]: f.write("- "+s["site"]+": "+", ".join(s["blockers"] or ["observed inventory current"])+"\n")
           PY
+      - name: Saturday readiness gate
+        if: github.event_name == 'schedule' && github.event.schedule == '0 4 * * 6'
+        run: |
+          python3 - <<'PY'
+          import json,sys
+          r=json.load(open("pilot-state/municipal-weekly/report.json"))
+          if r["status"] != "observed_inventory_current":
+              print("::error::Public municipal PDF pilot has unresolved work; inspect persisted report. This is not a lead readiness certificate.")
+              sys.exit(1)
+          PY
