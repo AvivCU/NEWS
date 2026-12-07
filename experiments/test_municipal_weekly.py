@@ -74,4 +74,32 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"state.json";p.write_text('{"schema":2}')
             with self.assertRaises(ValueError):m.load(p)
+    def test_recent_arrival_beats_historical_backlog(self):
+        now=N+5*m.DAY
+        roots={"a":"https://a.example/"}
+        with patch.object(m,"ROOTS",roots):
+            d=make(roots,50,now)
+            s=m.site(d,"a")
+            for r in s["docs"].values():r["date_hint"]="2024-01-01"
+            s["docs"]["https://a.example/friday.pdf"]={**doc(now),"new_on_later_root":True}
+            plan=m.allocate(d,now,4)
+            self.assertEqual(plan["a"][0],"https://a.example/friday.pdf")
+            self.assertEqual(len(plan["a"]),4)
+            self.assertEqual(m.readiness(d,now)["totals"]["weekly_priority_due"],1)
+    def test_access_failure_does_not_consume_all_selected(self):
+        class Blocked:
+            calls=0
+            def __init__(self,*args):pass
+            def get(self,*args):
+                self.calls+=1
+                raise ValueError("robots:http_403")
+        roots={"a":"https://a.example/"}
+        with patch.object(m,"ROOTS",roots):
+            d=make(roots,8);s=m.site(d,"a")
+            out=m.process_site("a",s,list(s["docs"]),N,Blocked)
+            self.assertEqual(out["attempted"],1)
+            self.assertEqual(out["deferred"],7)
+            self.assertEqual(sum(r["attempts"] for r in s["docs"].values()),1)
+            self.assertEqual(len(s["docs"]),8)
 if __name__=="__main__":unittest.main()
+
