@@ -1,0 +1,84 @@
+name: Public municipal weekly pilot
+on:
+  pull_request:
+    paths:
+      - 'experiments/municipal_weekly.py'
+      - 'experiments/test_municipal_weekly.py'
+      - '.github/workflows/municipal-weekly.yml'
+  schedule:
+    - cron: '0 8 * * 0-5'
+    - cron: '0 4 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install beautifulsoup4==4.13.4 PyMuPDF==1.26.7 requests==2.32.5
+      - run: python3 -m unittest discover -s experiments -p test_municipal_weekly.py -v
+      - run: python3 experiments/municipal_weekly.py --state /tmp/municipal-pilot/state.json --phase discover
+      - run: python3 experiments/municipal_weekly.py --state /tmp/municipal-pilot/state.json --phase reserve
+      - run: python3 experiments/municipal_weekly.py --state /tmp/municipal-pilot/state.json --phase process
+  scheduled:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: public-municipal-weekly-state
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: municipal-weekly-state
+          path: pilot-state
+      - run: python3 -m pip install beautifulsoup4==4.13.4 PyMuPDF==1.26.7 requests==2.32.5
+      - run: python3 -m unittest discover -s experiments -p test_municipal_weekly.py -v
+      - name: Discover and reserve daily work
+        run: |
+          test -f pilot-state/municipal-weekly/state.json
+          python3 experiments/municipal_weekly.py --state pilot-state/municipal-weekly/state.json --phase discover
+          python3 experiments/municipal_weekly.py --state pilot-state/municipal-weekly/state.json --phase reserve
+      - name: Persist discovery and reservation before downloads
+        working-directory: pilot-state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- municipal-weekly/state.json municipal-weekly/report.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Persist public municipal inventory and daily reservation"
+            git push origin HEAD:municipal-weekly-state
+          fi
+      - name: Download and check public PDFs
+        run: python3 experiments/municipal_weekly.py --state pilot-state/municipal-weekly/state.json --phase process
+      - name: Persist checked documents and readiness
+        if: success()
+        working-directory: pilot-state
+        run: |
+          git add -- municipal-weekly/state.json municipal-weekly/report.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Persist public municipal PDF checks and readiness"
+            git push origin HEAD:municipal-weekly-state
+          fi
+      - name: Weekly readiness summary
+        if: success()
+        run: |
+          python3 - <<'PY'
+          import json,os
+          r=json.load(open("pilot-state/municipal-weekly/report.json"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("## Public municipal PDF pilot: "+r["status"]+"\n\n")
+              f.write("Scope: "+r["scope"]+"\n\n")
+              for k,v in r["totals"].items(): f.write("- "+k+": "+str(v)+"\n")
+              for s in r["sites"]: f.write("- "+s["site"]+": "+", ".join(s["blockers"] or ["observed inventory current"])+"\n")
+          PY
