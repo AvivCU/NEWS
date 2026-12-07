@@ -44,19 +44,21 @@ def save(path,data):
 
 def site(data,name):
     return data["sites"].setdefault(name,{"docs":{},"routes":{},"last_root_success":0,
-        "last_root_attempt":0,"root_error":"","signals":[],"last_service":0,"last_batch_error":""})
+        "last_root_attempt":0,"root_error":"","signals":[],"last_service":0,"reserved_total":0,"last_batch_error":""})
 
 def permitted(seed,url):
     try:return allowed(seed,url)
     except (ValueError,TypeError):return False
 
-def register(s,seed,base,raw,now):
+def register(s,seed,base,raw,now,is_root=False):
     pdf,nav=discover(raw,base,seed)
     _,dated,extra,_=parse(raw,base)
     for u in set(pdf)|set(dated):
         if not permitted(seed,u):continue
-        s["docs"].setdefault(u,{"first_seen":now,"last_attempt":0,"last_success":0,"next_due":0,
-             "status":"pending","sha":None,"revision_pending":None,"attempts":0})
+        r=s["docs"].setdefault(u,{"first_seen":now,"last_attempt":0,"last_success":0,"next_due":0,
+             "status":"pending","sha":None,"revision_pending":None,"attempts":0,
+             "new_on_later_root":bool(is_root and s["last_root_success"])})
+        if dated.get(u):r["date_hint"]=dated[u]
     for u in set(nav)|set(extra):
         if u not in (seed,base) and permitted(seed,u):
             s["routes"].setdefault(u,{"first_seen":now,"last_success":0,"last_attempt":0,"error":""})
@@ -71,7 +73,7 @@ def discover_site(name,s,now,client_factory=Access):
     s["last_root_attempt"]=now;s["root_error"]=""
     c=client_factory(seed,True)
     try:
-        raw,base=c.get(seed);register(s,seed,base,raw,now)
+        raw,base=c.get(seed);register(s,seed,base,raw,now,is_root=True)
         s["last_root_success"]=now
     except Exception as e:
         s["root_error"]=reason(e);return {"site":name,"root_ok":False,"error":s["root_error"],"requests":c.calls}
@@ -88,13 +90,36 @@ def discover_site(name,s,now,client_factory=Access):
             if access_error(r["error"]):s["root_error"]="route:"+r["error"]
     return {"site":name,"root_ok":True,"error":s["root_error"],"requests":c.calls,"inventory":len(s["docs"])}
 
+def week_start(now):
+    local=dt.datetime.fromtimestamp(now,TZ)
+    sunday=local.date()-dt.timedelta(days=(local.weekday()+1)%7)
+    return dt.datetime.combine(sunday,dt.time(0),TZ)
+
+def weekly_priority(r,now):
+    start=week_start(now)
+    # Dates from listing/URL are hints, not proven publication or decision dates.
+    if r.get("revision_pending") or r.get("revision_review"):return True
+    hint=r.get("date_hint")
+    if hint:
+        return start.date().isoformat()<=hint<=dt.datetime.fromtimestamp(now,TZ).date().isoformat()
+    return bool(r.get("new_on_later_root") and r["first_seen"]>=start.timestamp())
+
 def eligible(s,now):
-    return sorted((u for u,r in s["docs"].items() if r["next_due"]<=now),
-                  key=lambda u:(bool(s["docs"][u]["last_success"]),s["docs"][u]["last_attempt"],
-                                s["docs"][u]["first_seen"],u))
+    rows=sorted((u for u,r in s["docs"].items() if r["next_due"]<=now),
+                key=lambda u:(bool(s["docs"][u]["last_success"]),s["docs"][u]["last_attempt"],
+                              s["docs"][u]["first_seen"],u))
+    urgent=deque(u for u in rows if weekly_priority(s["docs"][u],now))
+    history=deque(u for u in rows if not weekly_priority(s["docs"][u],now))
+    out=[]
+    # Three current-week candidates, then one historical item. No item is discarded.
+    while urgent or history:
+        for _ in range(3):
+            if urgent:out.append(urgent.popleft())
+        if history:out.append(history.popleft())
+    return out
 
 def allocate(data,now,cap=CAP,per_site=PER_SITE):
-    names=sorted(ROOTS,key=lambda n:(site(data,n)["last_service"],n))
+    names=sorted(ROOTS,key=lambda n:(site(data,n)["last_service"],site(data,n).get("reserved_total",0),n))
     queues={n:deque(eligible(site(data,n),now)) for n in names
             if site(data,n)["last_root_attempt"]==now and site(data,n)["last_root_success"]==now and not site(data,n)["root_error"]}
     chosen={n:[] for n in queues}
@@ -149,6 +174,8 @@ def readiness(data,now):
         overdue=sum(r["next_due"]<=now for r in docs)
         errors=sum(bool(r.get("error")) for r in docs)
         reviews=sum(bool(r.get("revision_review") or r.get("revision_pending") or r.get("extraction_review")) for r in docs)
+        weekly_due=sum(weekly_priority(r,now) and (not r["sha"] or r["next_due"]<=now or bool(r.get("error"))) for r in docs)
+        weekly_review=sum(weekly_priority(r,now) and bool(r.get("revision_review") or r.get("revision_pending") or r.get("extraction_review")) for r in docs)
         routes=sum(not r["last_success"] for r in s["routes"].values())
         stale_routes=sum(bool(r["last_success"] and now-r["last_success"]>=7*DAY) for r in s["routes"].values())
         blockers=[]
@@ -160,12 +187,12 @@ def readiness(data,now):
         if reviews:blockers.append("extraction_or_revision_review")
         if routes or stale_routes or s["signals"]:blockers.append("unresolved_navigation")
         reports.append({"site":n,"discovered":len(docs),"baseline":len(docs)-missing,"missing":missing,"due":overdue,
-           "document_errors":errors,"review":reviews,"unvisited_routes":routes,"stale_routes":stale_routes,"signals":s["signals"],
+           "document_errors":errors,"review":reviews,"weekly_priority_due":weekly_due,"weekly_priority_review":weekly_review,"unvisited_routes":routes,"stale_routes":stale_routes,"signals":s["signals"],
            "last_root_success":s["last_root_success"],"root_error":s["root_error"],
            "blockers":blockers,"status":"observed_inventory_current" if not blockers else "incomplete"})
     return {"at":dt.datetime.fromtimestamp(now,TZ).isoformat(),"scope":"public PDF pilot only; coverage denominator and lead readiness not certified",
         "status":"observed_inventory_current" if all(not r["blockers"] for r in reports) else "incomplete",
-        "sites":reports,"totals":{k:sum(r[k] for r in reports) for k in ("discovered","baseline","missing","due","document_errors","review","unvisited_routes","stale_routes")}}
+        "sites":reports,"totals":{k:sum(r[k] for r in reports) for k in ("discovered","baseline","missing","due","document_errors","review","weekly_priority_due","weekly_priority_review","unvisited_routes","stale_routes")}}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--state",type=Path,required=True)
@@ -191,6 +218,8 @@ def main():
         plan=allocate(data,stamp,max(0,quota))
         reserved=sum(map(len,plan.values()))
         data["attempts_today"]+=reserved
+        for name,urls in plan.items():
+            s=site(data,name);s["reserved_total"]=s.get("reserved_total",0)+len(urls)
         data["reservation"]={"plan":plan,"at":now,"day":day};save(args.state,data)
         print(json.dumps({"reserved":reserved,"daily_reserved":data["attempts_today"]}))
     elif args.phase=="process":
