@@ -58,7 +58,7 @@ def register(s,seed,base,raw,now):
         s["docs"].setdefault(u,{"first_seen":now,"last_attempt":0,"last_success":0,"next_due":0,
              "status":"pending","sha":None,"revision_pending":None,"attempts":0})
     for u in set(nav)|set(extra):
-        if u!=seed and permitted(seed,u):
+        if u not in (seed,base) and permitted(seed,u):
             s["routes"].setdefault(u,{"first_seen":now,"last_success":0,"last_attempt":0,"error":""})
     s["signals"]=sorted(set(s["signals"])|interactive_signals(raw))
 
@@ -76,9 +76,9 @@ def discover_site(name,s,now,client_factory=Access):
     except Exception as e:
         s["root_error"]=reason(e);return {"site":name,"root_ok":False,"error":s["root_error"],"requests":c.calls}
     # One oldest unscanned route per run, no rediscovery needed after initial finding.
-    candidates=sorted((u for u,r in s["routes"].items() if not r["last_success"] and
+    candidates=sorted((u for u,r in s["routes"].items() if (not r["last_success"] or now-r["last_success"]>=7*DAY) and
                        (not r["last_attempt"] or now-r["last_attempt"]>=DAY)),
-                      key=lambda u:(s["routes"][u]["last_attempt"],s["routes"][u]["first_seen"],u))
+                      key=lambda u:(bool(s["routes"][u]["last_success"]),s["routes"][u]["last_attempt"],s["routes"][u]["first_seen"],u))
     for u in candidates[:1]:
         r=s["routes"][u];r["last_attempt"]=now
         try:
@@ -150,6 +150,7 @@ def readiness(data,now):
         errors=sum(bool(r.get("error")) for r in docs)
         reviews=sum(bool(r.get("revision_review") or r.get("revision_pending") or r.get("extraction_review")) for r in docs)
         routes=sum(not r["last_success"] for r in s["routes"].values())
+        stale_routes=sum(bool(r["last_success"] and now-r["last_success"]>=7*DAY) for r in s["routes"].values())
         blockers=[]
         if not roots_fresh:blockers.append("listing_not_fresh_or_access_failed")
         if not docs:blockers.append("no_pdf_inventory")
@@ -157,18 +158,18 @@ def readiness(data,now):
         if overdue:blockers.append("due_work")
         if errors:blockers.append("document_errors")
         if reviews:blockers.append("extraction_or_revision_review")
-        if routes or s["signals"]:blockers.append("unresolved_navigation")
+        if routes or stale_routes or s["signals"]:blockers.append("unresolved_navigation")
         reports.append({"site":n,"discovered":len(docs),"baseline":len(docs)-missing,"missing":missing,"due":overdue,
-           "document_errors":errors,"review":reviews,"unvisited_routes":routes,"signals":s["signals"],
+           "document_errors":errors,"review":reviews,"unvisited_routes":routes,"stale_routes":stale_routes,"signals":s["signals"],
            "last_root_success":s["last_root_success"],"root_error":s["root_error"],
            "blockers":blockers,"status":"observed_inventory_current" if not blockers else "incomplete"})
     return {"at":dt.datetime.fromtimestamp(now,TZ).isoformat(),"scope":"public PDF pilot only; coverage denominator and lead readiness not certified",
         "status":"observed_inventory_current" if all(not r["blockers"] for r in reports) else "incomplete",
-        "sites":reports,"totals":{k:sum(r[k] for r in reports) for k in ("discovered","baseline","missing","due","document_errors","review","unvisited_routes")}}
+        "sites":reports,"totals":{k:sum(r[k] for r in reports) for k in ("discovered","baseline","missing","due","document_errors","review","unvisited_routes","stale_routes")}}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--state",type=Path,required=True)
-    p.add_argument("--phase",choices=("discover","process","report"),required=True)
+    p.add_argument("--phase",choices=("discover","reserve","process","report"),required=True)
     p.add_argument("--cap",type=int,default=CAP);args=p.parse_args()
     if not 1<=args.cap<=CAP:raise ValueError("invalid cap")
     data=load(args.state);now=int(dt.datetime.now(dt.timezone.utc).timestamp())
@@ -178,7 +179,7 @@ def main():
             results=list(ex.map(lambda n:discover_site(n,site(data,n),now),ROOTS))
         data["last_discovery"]=now;save(args.state,data)
         print(json.dumps({"discovery":results},ensure_ascii=False))
-    elif args.phase=="process":
+    elif args.phase=="reserve":
         # Only use current-run discovery; prevent stale access checks from granting work.
         stamp=data["last_discovery"]
         if not stamp or now-stamp>1800:raise ValueError("fresh discovery required")
@@ -186,10 +187,17 @@ def main():
         day=dt.datetime.fromtimestamp(now,TZ).date().isoformat()
         if data.get("attempt_day")!=day:data["attempt_day"]=day;data["attempts_today"]=0
         quota=min(args.cap,CAP-int(data.get("attempts_today",0)))
-        # Persist a conservative reservation before requesting documents (crash cannot overspend).
+        # The workflow commits this reservation before the process phase.
         plan=allocate(data,stamp,max(0,quota))
         reserved=sum(map(len,plan.values()))
-        data["attempts_today"]+=reserved;save(args.state,data)
+        data["attempts_today"]+=reserved
+        data["reservation"]={"plan":plan,"at":now,"day":day};save(args.state,data)
+        print(json.dumps({"reserved":reserved,"daily_reserved":data["attempts_today"]}))
+    elif args.phase=="process":
+        reservation=data.pop("reservation",None)
+        if not reservation or now-reservation["at"]>1800:raise ValueError("fresh reservation required")
+        plan=reservation["plan"];reserved=sum(map(len,plan.values()))
+        save(args.state,data)
         with ThreadPoolExecutor(max_workers=3) as ex:
             results=list(ex.map(lambda n:process_site(n,site(data,n),plan[n],now),plan))
         data["last_processing"]=now;save(args.state,data)
