@@ -135,6 +135,12 @@ def party(p):
 def listed(key,text):
     return bool(key and key in text and re.search(r'(?:^| )(?:[במלושה]|ומ)?'+re.escape(key)+r'(?= |$)',text))
 
+def listed_loose(key,text):
+    if listed(key,text):
+        return True
+    compact=lambda s: re.sub(r'(?<=\S) (?=\S)','',s)
+    return len(key)>=7 and compact(key) in compact(text)
+
 def supplier_match(n,t):
     if not listed(n,t):return False
     if n in {'נטו','יש','יחד','כלל'}:
@@ -163,7 +169,7 @@ def scan(cache,docs,inp,out,data):
             total+=1
             if deal.search(t):
                 for case,keys in cases.items():
-                    if len(set(keys))>=2 and all(x and any(listed(q,t) for q in aliases[case,x]|{x}) for x in keys):
+                    if len(set(keys))>=2 and all(x and any(listed_loose(q,t) for q in aliases[case,x]|{x}) for x in keys):
                         signals.append([case,' + '.join(keys),url,i]);found.add((case,url,i))
             cue=offer.search(t)
             if cue:
