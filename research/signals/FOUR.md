@@ -13,3 +13,16 @@ Keep inputs, results and source evidence private. The run consumes a dated snaps
 * codes.csv: barcode,cohort,source. offers.csv: barcode,status,price,url. Enter only observations with an exact barcode on the target page. Multiple pages for one product count once. States retailer, comparison, marketplace, out_of_stock, cross_border_multi_upc are distinct. Unknown observations remain unverified. No inference of local store sales, stock or safe consumption.
 * suppliers.csv: reporter,customer,supplier,year,role,metric,url. For a distribution counterexample use the explicit role מפיץ ולא ספק. identities.csv: company,hp,case,url. Verify the corporate number against the official filing. A name match is a review suggestion only. Do not infer ultimate ownership, private status, or supplier revenue from a purchasing percentage.
 * All supplement dates, reporting periods and prices refer to sampled publications, not a live data feed. Test coverage is descriptive. No conversion measurement without an independent outcomes cohort.
+
+
+## Operational runner
+
+`operations.py` adds a private, repeatable run for the four trials. It downloads only approved MAYA and Shufersal price sources, validates host, archive, PDF, XML, barcode, store, and document identities, records SHA-256 provenance, and writes results outside the repository. It does not write to Monday, CRM, or the public repository.
+
+Example:
+
+    python operations.py /private/snapshot/data /private/four_in /private/cache /private/runs --cut 2026-12-27 --online
+
+The run produces `summary.json`, `recall.csv`, `deal_suggestions.csv`, `supplier_suggestions.csv`, `food_review.csv`, `panel.csv`, `extra_charge.csv`, and `provenance.csv`. Suggestions remain review items. Only rows that pass the existing confidence and privacy gates may feed a later board process.
+
+Latest offline verification on 2026-12-27 used 8 Shufersal stores and 16 MAYA filings. It scanned 2,895 pages, found all 6 manually linked deal cases, and recovered 8 supplier links. It found 8,867 product codes and 45,919 store observations. These are coverage measurements, not outcome or sales measurements.
