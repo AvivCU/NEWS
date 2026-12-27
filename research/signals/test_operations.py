@@ -56,3 +56,7 @@ class Operations(unittest.TestCase):
 
     def test_mixed_script(self):
         self.assertTrue(listed('ab example', clean('AB Example\u202cבישראל')))
+
+    def test_loose_pdf_spacing(self):
+        from operations import listed_loose
+        self.assertTrue(listed_loose('ניין מוצרי צריכה', 'נ י י ן מוצרי צריכה'))
