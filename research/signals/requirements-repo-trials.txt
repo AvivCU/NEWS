@@ -1,0 +1,20 @@
+# Research-only direct dependencies used in the dated benchmark.
+# Resolve and lock transitive dependencies for the production environment.
+rapidfuzz==4.0.1
+splink==5.0.0
+duckdb==2.0.1
+networkx==3.7
+datasketch==2.1.0
+pandera==0.37.1
+hypothesis==6.179.0
+vcrpy==10.0.0
+geopandas==1.2.1
+langextract==1.7.3
+openfoodfacts==5.4.1
+docling-parse==7.29.1
+docling-core==2.110.0
+pandas
+pyarrow
+PyMuPDF
+requests
+PyYAML
