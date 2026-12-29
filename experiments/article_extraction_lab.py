@@ -19,6 +19,7 @@ from public_http import Client, feed_entries, sitemap_entries
 SOURCES = {
     "calcalist": ("https://www.calcalist.co.il/api/google_site_map/2-7-14-13-4", "sitemap"),
     "globes": ("https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=2", "feed"),
+    "nadlancenter": ("https://www.nadlancenter.co.il/rss/main", "feed"),
 }
 JUNK = re.compile(r"(?:related|recommend|read[-_ ]?more|outbrain|taboola|comment|newsletter|breadcrumb|share|sidebar|advert|banner|promo|teaser|subscription|paywall|tags?[-_ ]?list)", re.I)
 HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.I)

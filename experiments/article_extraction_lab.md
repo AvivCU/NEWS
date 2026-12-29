@@ -27,3 +27,7 @@ Manual bounded public trial:
 Scope selectors are initial hypotheses; not verified Calcalist-specific selectors.
 Only adopt selectors after reviewing actual permitted pages and evaluating
 precision/recall on fresh held-out pages. Stop on access denial.
+
+## Run 1 — 2026-12-29
+
+[CI run](https://github.com/AvivCU/NEWS/actions/runs/52559326669): all 9 tests passed. Calcalist robots denied or unavailable, one request, zero pages sampled. No retries or alternative access attempted. Follow-up is limited to two independent publishers, Globes and Nadlan Center (12 public URLs each); no claim of improved extraction.

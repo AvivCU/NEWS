@@ -23,5 +23,7 @@ jobs:
           python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
       - name: Synthetic safety and regression tests
         run: python3 -m unittest discover -s experiments -p test_article_extraction_lab.py -v
-      - name: Calcalist public shadow pilot
-        run: python3 experiments/article_extraction_lab.py --source calcalist --sample 20
+      - name: Globes public shadow pilot
+        run: python3 experiments/article_extraction_lab.py --source globes --sample 12
+      - name: Nadlan Center public shadow pilot
+        run: python3 experiments/article_extraction_lab.py --source nadlancenter --sample 12
