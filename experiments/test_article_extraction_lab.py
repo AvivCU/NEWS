@@ -1,0 +1,46 @@
+import unittest
+from unittest.mock import patch
+from article_extraction_lab import article_candidate,compare,run,sample_urls
+LONG="החברה הודיעה על הרחבת הפעילות והקמת מפעל חדש בישראל בשיתוף ספקים מקומיים. "*9
+EXTRA="הנהלת החברה פרסמה את פרטי ההשקעה ותוכנית הגדלת כושר הייצור. "*8
+def page(inner): return ("<html><body>"+inner+"</body></html>").encode()
+class TestExtraction(unittest.TestCase):
+    def test_scoped_visible_blocks(self):
+        raw=page(f'<article><div itemprop="articleBody"><p>{LONG}</p><ul><li>{EXTRA}</li></ul><div class="related"><p>WRONG COMPANY</p></div><p hidden>HIDDEN</p></div></article>')
+        text,kind,blocks=article_candidate(raw)
+        self.assertEqual(kind,"itemprop"); self.assertGreaterEqual(blocks,2)
+        self.assertIn("כושר הייצור",text); self.assertNotIn("WRONG",text); self.assertNotIn("HIDDEN",text)
+    def test_no_whole_page_fallback(self):
+        self.assertEqual(article_candidate(page(f"<main><p>{LONG}</p><p>{EXTRA}</p></main>"))[0],"")
+    def test_restricted(self):
+        raw=page(f'<script type="application/ld+json">{{"isAccessibleForFree":false}}</script><article><p>{LONG}</p><p>{EXTRA}</p></article>')
+        self.assertEqual(compare(raw)["status"],"restricted")
+    def test_visible_paywall_marker(self):
+        raw=page(f'<article><div class="paywall"><p>{LONG}</p></div><p>{EXTRA}</p></article>')
+        self.assertEqual(compare(raw)["status"],"restricted")
+    def test_ambiguous_articles(self):
+        raw=page(f"<article><p>{LONG}</p><p>{EXTRA}</p></article><article><p>{'unrelated text different '*40}</p><p>{'more foreign material '*40}</p></article>")
+        self.assertEqual(article_candidate(raw)[1],"ambiguous_scope")
+    def test_blocks_do_not_duplicate_nested(self):
+        raw=page(f"<article><p>{LONG}</p><blockquote><p>{EXTRA}</p></blockquote></article>")
+        text,_,blocks=article_candidate(raw)
+        self.assertEqual(blocks,2)
+        self.assertEqual(text.count("כושר הייצור"),8)
+    def test_candidate_not_automatically_promoted(self):
+        a=compare(page(f'<div class="article-body"><p>{LONG}</p><p>{EXTRA}</p></div>'),lambda raw,url:"")
+        self.assertTrue(a["candidate_usable"]); self.assertFalse(a["baseline_usable"])
+    def test_refusal_stops(self):
+        fake=type("Fake",(),{})(); fake.calls=0
+        fake.allowed_url=lambda u:True
+        def get(u):
+            fake.calls+=1
+            if fake.calls==1:return b'<urlset><url><loc>https://www.calcalist.co.il/a</loc></url><url><loc>https://www.calcalist.co.il/b</loc></url></urlset>'
+            raise ValueError("http_403")
+        fake.get=get
+        with patch("article_extraction_lab.Client",return_value=fake), patch("article_extraction_lab.time.sleep"):
+            r=run("calcalist",20)
+        self.assertEqual(r["request_count"],2); self.assertEqual(r["sampled"],1)
+        self.assertEqual(r["statuses"],{"http_403":1})
+    def test_sample_is_stable_unique(self):
+        self.assertEqual(sample_urls(["b","a","a"],2),sample_urls(["a","b"],2))
+if __name__=="__main__":unittest.main()
