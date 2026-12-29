@@ -19,7 +19,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install parser
-        run: python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
+        run: |
+          python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
       - name: Synthetic safety and regression tests
         run: python3 -m unittest discover -s experiments -p test_article_extraction_lab.py -v
       - name: Calcalist public shadow pilot
