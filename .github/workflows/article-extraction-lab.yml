@@ -1,6 +1,8 @@
 name: Public article extraction shadow lab
 on:
-  pull_request:
+  push:
+    branches:
+      - 'lab/article-extraction-calcalist-20261229'
     paths:
       - 'experiments/article_extraction_lab.py'
       - 'experiments/test_article_extraction_lab.py'
