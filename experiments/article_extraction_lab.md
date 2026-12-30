@@ -176,3 +176,27 @@ Other hosts, ambiguous pages, restricted pages and incomplete baselines
 abstain. The matching callback and data remain private. Do not generalize
 the Elementor widget removal to other publishers without independently
 labeled evidence. 39 synthetic tests pass locally. Production unchanged.
+
+### Round 9: rank scarce reads by historical source yield
+
+`yield_rank.py` is a standalone, offline shadow policy for the NEW article
+lane only. Caller supplies chronologically ordered distinct URLs and
+pre-cutoff (read count, unique body-match article count) by publisher.
+It uses a pooled-rate prior (50 pseudo-observations) and preserves the
+first quarter of the original order as exploration. It does not enlarge
+the quota, change retry reservations, promote matches, fetch URLs, or
+interact with an access-review queue. Unknown publishers receive the
+pooled rate rather than zero. Integration must preserve existing retry
+fairness and access controls; rank spare capacity consistently too.
+
+Private local replay used disjoint chronological training/evaluation pools
+of previously read articles. Training only used match records written by
+the training cutoff; missing contemporaneous publication dates are sorted
+last. Fixed equal daily selection caps and independent sensitivity checks
+showed improved recovery of already recorded body-match articles over the
+chronological proxy. This is retrospective selection on successfully
+fetched articles, NOT proof of additional true matches, production
+uplift, or current queue throughput. No private replay or metrics are
+published. A production shadow trial must measure incremental body-only
+matches and manually verify precision, before changing live ordering.
+44 local synthetic tests pass. No production changes.
