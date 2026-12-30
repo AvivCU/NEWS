@@ -1,0 +1,28 @@
+name: Public article extraction shadow lab
+on:
+  push:
+    branches:
+      - 'lab/article-extraction-calcalist-20261229'
+    paths:
+      - 'experiments/article_extraction_lab.py'
+      - 'experiments/test_*.py'
+      - 'experiments/related_match_audit.py'
+      - 'experiments/pnns_date_evidence.py'
+      - 'experiments/yield_rank.py'
+      - 'experiments/yield_replay.py'
+      - '.github/workflows/article-extraction-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install parser
+        run: python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
+      - name: Synthetic safety and regression tests (offline)
+        run: python3 -m unittest discover -s experiments -p 'test_*.py' -v
