@@ -33,6 +33,13 @@ SOURCES = {
     "c1news": ("https://c1news.co.il/feed/", "feed"),
     "zman_kibbutz": ("https://zman-kibbutz.co.il/feed", "feed"),
     "walla": ("https://www.walla.co.il/sitemap/nadlan/today-newsmap.xml", "sitemap"),
+    "wheel": ("https://www.wheel.co.il/feed/", "feed"),
+    "tashtiot": ("https://www.tashtiot.co.il/feed", "feed"),
+    "pc": ("https://www.pc.co.il/feed", "feed"),
+    "geektime": ("https://www.geektime.co.il/feed/", "feed"),
+    "pnns": ("https://www.pnns.co.il/feed", "feed"),
+    "ashdod10": ("https://ashdod10.co.il/feed/", "feed"),
+    "hashmalnet": ("https://www.hashmalnet.co.il/feed/", "feed"),
     "haipo": ("https://www.haipo.co.il/feed", "feed"),
 }
 # Established public category feeds (not access alternatives). No fallback after refusal.
@@ -69,6 +76,10 @@ def node_labels(n):
 
 def _profile_scope(n,host):
     labels=node_labels(n)
+    if host=="pc.co.il" and n.tag=="div" and {"row","content"}<=labels:
+        context=[a for a in n.iterancestors("div") if "rela" in node_labels(a)]
+        if len(context)==1 and len(context[0].xpath(".//h1"))==1:
+            return "pc_content"
     if host=="zman-kibbutz.co.il" and n.tag=="div" and {"cont_wr","fz24"}<=labels:
         context=[a for a in n.iterancestors("div") if "sing_post" in node_labels(a)]
         if len(context)==1 and len(context[0].xpath(".//h1"))==1:

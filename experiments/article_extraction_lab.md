@@ -153,3 +153,26 @@ loss of editorial information, but any downstream difference still needs
 manual labeling and independent validation. Do not publish private data,
 matcher outputs, or extracted article text. 32 local synthetic tests pass.
 Production unchanged. CI remains offline.
+
+### Round 8: independent publishers and local-only match audit
+
+A bounded local run sampled eight pages each from Geektime, Hashmalnet,
+Tashtiot, People & Computers, PNNS and Ashdod10 (48 pages). Wheel did not
+yield an eligible feed. No raw pages, URLs, identity cards or private match
+outputs are committed. A host-bound People & Computers profile recognizes
+a unique heading-bearing `div.rela` ancestor and `div.row.content`, recovering
+8/8 usable shadow bodies from 0/8 previously. PNNS led to a date-evidence
+helper: only the unique visible `post-date updated` inside the post's
+`post-meta meta-main-img` is considered, with a strictly parsed date.
+All eight local sampled dates agreed with feed publication dates. The
+visible field by itself is never treated as publication metadata.
+
+`related_match_audit.py` is a local callback-based shadow tool. It preserves
+title/summary/lead, requires a verified C1 card grid and a usable scoped
+editorial body with at least 85% token retention in the original body. It
+counts pairs absent from editorial matching but present in linked cards,
+separately from other missing pairs; it never suppresses or writes matches.
+Other hosts, ambiguous pages, restricted pages and incomplete baselines
+abstain. The matching callback and data remain private. Do not generalize
+the Elementor widget removal to other publishers without independently
+labeled evidence. 39 synthetic tests pass locally. Production unchanged.

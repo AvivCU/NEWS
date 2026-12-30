@@ -64,7 +64,7 @@ def collect(source,n,seed):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--source",choices=("ice","nadlancenter","ynet","maariv","news08","tlvonline","c1news","zman_kibbutz","walla"),required=True)
+    p.add_argument("--source",choices=("ice","nadlancenter","ynet","maariv","news08","tlvonline","c1news","zman_kibbutz","walla","wheel","tashtiot","pc","geektime","pnns","ashdod10","hashmalnet"),required=True)
     p.add_argument("--sample",type=int,default=12)
     p.add_argument("--seed",default="private-replay-20261230")
     p.add_argument("--output",type=Path,required=True)

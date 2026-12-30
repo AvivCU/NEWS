@@ -85,6 +85,13 @@ class TestExtraction(unittest.TestCase):
         from lxml import html
         raw=page(f'<div class="elementor-location-single"><h1>כותרת</h1><div class="elementor-widget-theme-post-content"><p>{LONG}</p></div><div class="elementor-widget-theme-post-content"><p>{EXTRA}</p></div><div class="elementor-widget-posts"><div class="elementor-posts-container elementor-posts--skin-cards"><p>{LONG}</p></div></div></div>')
         self.assertEqual(c1_related_widgets(html.fromstring(raw),"c1news.co.il"),[])
+    def test_pc_profile_requires_article_context(self):
+        url="https://www.pc.co.il/article"
+        raw=page(f'<div class="rela"><h1>כותרת</h1><div class="row content"><p>{LONG}</p><p>{EXTRA}</p></div></div><div class="row content"><p>BAD OUTSIDE {LONG}</p><p>{EXTRA}</p></div>')
+        t,method,_=article_candidate(raw,url)
+        self.assertEqual(method,"pc_content")
+        self.assertNotIn("BAD",t)
+        self.assertFalse(article_candidate(raw,"https://example.org/article")[0])
     def test_zman_kibbutz_body_is_narrow_and_host_bound(self):
         url="https://zman-kibbutz.co.il/example"
         raw=page(f'<div class="sing_post"><h1>כותרת</h1><div class="cont_wr fz24"><p>{LONG}</p><p>{EXTRA}</p><div class="related"><p>BAD RELATED</p></div></div></div><div class="cont_wr fz24"><p>{LONG} BAD OUTSIDE</p><p>{EXTRA}</p></div>')
