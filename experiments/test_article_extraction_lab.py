@@ -62,6 +62,15 @@ class TestExtraction(unittest.TestCase):
         text,method,blocks=article_candidate(raw,"https://www.ice.co.il/business/news/article/1")
         self.assertEqual((method,blocks),("ice_container",2))
         self.assertNotIn("WRONG MENU",text)
+    def test_ice_id_scope_and_talkback_excluded(self):
+        raw=page(f'<section id="article-container"><div class="text floated">{LONG}</div><div class="paragraph">{EXTRA}</div><div class="talkback-content"><p>WRONG COMMENT</p></div></section>')
+        text,method,blocks=article_candidate(raw,"https://www.ice.co.il/business/news/article/1")
+        self.assertEqual((method,blocks),("ice_container",2))
+        self.assertNotIn("WRONG",text)
+        self.assertIn("section:id:article-container",scope_diagnostics(raw))
+    def test_ynet_id_scopes(self):
+        raw=page(f'<div id="article"><div id="articleContainer"><p>{LONG}</p><p>{EXTRA}</p></div></div>')
+        self.assertEqual(article_candidate(raw,"https://www.ynet.co.il/economy/article/1")[1],"ynet_container")
     def test_ynet_observed_container(self):
         raw=page(f'<div class="article"><div class="articleContainer"><p>{LONG}</p><p>{EXTRA}</p><div class="related"><p>WRONG</p></div></div></div>')
         self.assertEqual(article_candidate(raw)[0],"")
@@ -74,8 +83,8 @@ class TestExtraction(unittest.TestCase):
     def test_diagnostics_labels_not_text(self):
         raw=page(f'<div class="ArticleBodyComponent"><div class="text_editor_paragraph">{LONG}</div><div class="related">{EXTRA}</div></div>')
         d=scope_diagnostics(raw)
-        self.assertIn("div:ArticleBodyComponent",d)
-        self.assertIn("div:text_editor_paragraph",d)
+        self.assertIn("div:class:ArticleBodyComponent",d)
+        self.assertIn("div:class:text_editor_paragraph",d)
         self.assertNotIn("כושר",str(d))
     def test_feed_redirect_once(self):
         c=FeedRedirectClient("https://example.org/feed")

@@ -33,7 +33,7 @@ SOURCES = {
 EXTRA_FEEDS = {"nadlancenter": tuple("https://www.nadlancenter.co.il/rss/category/"+x for x in ("23","24","25","182","398"))}
 ICE_SKIP = re.compile(r"/(?:culture|media|sport|sport_news|tv|tv-rating|food|tourism|social|crypto|opinions|financial-gossip)/")
 LEAD_TOKEN = re.compile(r"^(?:(?:article|story|post)[-_]?)?(?:sub[-_]?title|sub[-_]?headline|lead|intro|summary|description)(?:[-_]?text)?$",re.I)
-JUNK = re.compile(r"(?:related|recommend|read[-_ ]?more|outbrain|taboola|comment|newsletter|breadcrumb|share|sidebar|advert|banner|promo|teaser|subscription|paywall|tags?[-_ ]?list)", re.I)
+JUNK = re.compile(r"(?:related|recommend|read[-_ ]?more|outbrain|taboola|comment|talkback|newsletter|breadcrumb|share|sidebar|advert|banner|promo|teaser|subscription|paywall|tags?[-_ ]?list)", re.I)
 HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.I)
 PAYWALL = re.compile(r'"isAccessibleForFree"\s*:\s*(?:false|"false")', re.I)
 CHALLENGE = re.compile(r"cf-chl-|captcha-delivery\.com|<title>\s*(?:Access Denied|Just a moment)", re.I)
@@ -58,12 +58,15 @@ def bad_node(node):
     if JUNK.search(node.get("class","")+" "+node.get("id","")): return True
     return False
 
+def node_labels(n):
+    return set((n.get("class","")+" "+n.get("id","")).split())
+
 def _profile_scope(n,host):
-    labels=set(n.get("class","").split())
+    labels=node_labels(n)
     if host=="ice.co.il" and n.tag=="section" and "article-container" in labels:
         return "ice_container"
     if host=="ynet.co.il" and n.tag=="div" and "articleContainer" in labels:
-        related=any(a.tag=="div" and "article" in a.get("class","").split() for a in n.iterancestors()) or any(a.tag=="div" and "article" in a.get("class","").split() for a in n.iterdescendants())
+        related=any(a.tag=="div" and "article" in node_labels(a) for a in n.iterancestors()) or any(a.tag=="div" and "article" in node_labels(a) for a in n.iterdescendants())
         if related:return "ynet_container"
     return ""
 
@@ -95,7 +98,7 @@ def _candidate(raw,url=""):
             if b.tag in BLOCKS:return True
             # Ice's visible bare DIV paragraphs were observed in 11/11 failing pages.
             # Never read a general content/menu DIV or duplicate child paragraphs.
-            return profile=="ice_container" and b.tag=="div" and "paragraph" in b.get("class","").split() and not any(x.tag in BLOCKS for x in b.iterdescendants())
+            return profile=="ice_container" and b.tag=="div" and ("paragraph" in node_labels(b) or {"text","floated"}<=node_labels(b)) and not any(x.tag in BLOCKS for x in b.iterdescendants())
         for b in n.iter():
             if not is_block(b): continue
             ancestors=[]
@@ -189,11 +192,12 @@ def scope_diagnostics(raw):
     labels=Counter()
     for n in doc.iter():
         if not isinstance(n.tag,str) or n.tag not in {"div","article","section","p"}:continue
-        valid=[x for x in (n.get("class","")+" "+n.get("id","")).split() if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{2,50}",x) and re.search(r"article|story|body|editor|paragraph|content|text",x,re.I)]
+        valid=[(kind,x) for kind in ("class","id") for x in n.get(kind,"").split()
+               if re.fullmatch(r"[A-Za-z][A-Za-z_-]{2,50}",x) and re.search(r"article|story|body|editor|paragraph|content|text",x,re.I)]
         if not valid:continue
         # Require significant visible content; report one occurrence per page.
         if len(clean(n.text_content()))<150:continue
-        for x in valid:labels[n.tag+":"+x]=1
+        for kind,x in valid:labels[n.tag+":"+kind+":"+x]=1
     return dict(labels.most_common(40))
 
 def homepage_entries(raw,endpoint):
@@ -240,7 +244,7 @@ def corroborated_visible(raw,url,baseline):
     roots=[]
     for n in doc.iter():
         if not isinstance(n.tag,str):continue
-        labels=set(n.get("class","").split())
+        labels=node_labels(n)
         if host=="ynet.co.il" and n.tag=="div" and labels & {"articleContainer","article"}:roots.append(n)
         if host=="ice.co.il" and n.tag=="section" and "article-container" in labels:roots.append(n)
     no["v3_root_count"]=len(roots)
@@ -252,7 +256,7 @@ def corroborated_visible(raw,url,baseline):
         variants.append(("root",_visible_text(root)))
         if host=="ice.co.il":
             for n in root.iterdescendants("div"):
-                if set(n.get("class","").split()) & {"content","content-area","text"}:variants.append(("nested",_visible_text(n)))
+                if node_labels(n) & {"content","content-area","text"}:variants.append(("nested",_visible_text(n)))
     scored=[]
     for kind,text in set(variants):
         if not usable(text) or len(text)>20000:continue

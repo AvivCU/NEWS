@@ -88,3 +88,19 @@ A new deterministic sample seed changes selection but does not guarantee a
 disjoint holdout. Up to 12 pages per publisher; no retries after refusals.
 24 local tests passed. No raw HTML, article text, URLs or private company data
 are committed or logged.
+
+### Round 5 result and round 6 correction
+
+[Run 52753640247](https://github.com/AvivCU/NEWS/actions/runs/52753640247):
+Ynet 12 compared, baseline 12 usable, V3 0; all had structured articleBody
+but visible scope disagreed, summed largest-root text 7,567 chars vs 48,670
+baseline chars. Ice 12 compared, generic 2 usable, V3 0, no structured witness;
+scope diagnosis reported article-container but strict class-only selector found
+zero roots. All 24 accessible pages showed explicit publication evidence.
+Funder, Mega Pro and Haipo stopped at robots denied/unavailable; no repeated access.
+
+The scope diagnostics previously combined class and id but profiles only matched
+classes. Test both exact class/id labels, report them separately (omit numeric
+identifiers), remove talkback subtrees, and test observed scoped ICE div.text.floated
+blocks. 26 synthetic tests passed. Another bounded differently seeded test is
+required to see whether this correction restores the scope. No promotion.
