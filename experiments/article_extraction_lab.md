@@ -44,3 +44,15 @@ subheadings are not added. Counts and token overlap are aggregate proxies,
 not ground-truth accuracy. Prior runs on Calcalist and Globes stopped because
 of restrictions; no repeat access attempts there. Twelve synthetic tests pass.
 No content or private source data is written to this public repository.
+
+### Round 2 live result
+
+[Run 52751745922](https://github.com/AvivCU/NEWS/actions/runs/52751745922).
+Nadlan Center: 55 distinct public URLs, 25 compared; both baseline and
+candidate usable on 25/25; 21 visibly labelled subtitles absent from the
+NEWS baseline, one large baseline-loss flag, one page with a list, one
+with a quote. No ground-truth claim. Ynet: 25/25 baseline usable and 0/25
+candidate scope found. Ice and Magdilim: discovery endpoint HTTP 301, no
+article samples. Follow-up: structural-label diagnostics on Ynet, strictly
+same-origin HTTPS feed redirect support with robots recheck for the two
+redirecting feeds. No access-refusal retries. No automatic promotion.

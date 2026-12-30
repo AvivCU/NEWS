@@ -11,10 +11,12 @@ import importlib.util
 import json
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
+import urllib.request as ur
+import urllib.error as ue
 from lxml import html
 from coverage_pilot import extract as public_baseline, usable
-from public_http import Client, feed_entries, sitemap_entries
+from public_http import Client, feed_entries, sitemap_entries, UA, MAX_BYTES
 
 SOURCES = {
     "calcalist": ("https://www.calcalist.co.il/api/google_site_map/2-7-14-13-4", "sitemap"),
@@ -119,6 +121,57 @@ def article_candidate(raw):
     return _candidate(raw)[:3]
 
 
+class FeedRedirectClient(Client):
+    """Only one explicit same-origin HTTPS redirect for public feed discovery.
+
+    Recheck robots before the new URL. No redirect for robots or article pages,
+    no following cross-origin redirects, and never retry access refusals.
+    """
+    def request(self,u):
+        if not self.allowed_url(u): raise ValueError("outside public source")
+        if self.calls>=self.budget: raise ValueError("budget")
+        self.calls+=1
+        try:
+            with self.opener.open(ur.Request(u,headers={"User-Agent":UA,"Accept-Encoding":"identity"}),timeout=8) as r:
+                b=r.read(MAX_BYTES+1)
+                if len(b)>MAX_BYTES: raise ValueError("response too large")
+                return b
+        except ue.HTTPError as e:
+            if e.code in {301,302,307,308} and urlsplit(u).path!="/robots.txt":
+                target=urljoin(u,e.headers.get("Location",""))
+                a,b=urlsplit(u),urlsplit(target)
+                if a.scheme==b.scheme=="https" and a.netloc==b.netloc and target!=u and self.allowed_url(target):
+                    self.redirect_target=target
+            raise ValueError("http_"+str(e.code)) from None
+        except (ue.URLError,TimeoutError,OSError):
+            raise ValueError("network") from None
+
+    def feed(self,u):
+        self.redirect_target=None
+        try: return self.get(u)
+        except ValueError as e:
+            target=self.redirect_target
+            if str(e) not in {"http_301","http_302","http_307","http_308"} or not target: raise
+            self.redirect_target=None
+            time.sleep(2)
+            return self.get(target)
+
+def scope_diagnostics(raw):
+    """Structural labels only; never emit text, attributes with data, or URLs."""
+    try: doc=html.fromstring(raw,parser=html.HTMLParser(encoding="utf-8",no_network=True,recover=True))
+    except (ValueError,TypeError): return {}
+    for n in list(doc.iterdescendants()):
+        if bad_node(n) and n.getparent() is not None:n.drop_tree()
+    labels=Counter()
+    for n in doc.iter():
+        if not isinstance(n.tag,str) or n.tag not in {"div","article","section","p"}:continue
+        valid=[x for x in (n.get("class","")+" "+n.get("id","")).split() if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{2,50}",x) and re.search(r"article|story|body|editor|paragraph|content|text",x,re.I)]
+        if not valid:continue
+        # Require significant visible content; report one occurrence per page.
+        if len(clean(n.text_content()))<150:continue
+        for x in valid:labels[n.tag+":"+x]=1
+    return dict(labels.most_common(40))
+
 def compare(raw, baseline=None, url=""):
     reason=rejected(raw)
     if reason: return {"status":reason}
@@ -133,20 +186,21 @@ def compare(raw, baseline=None, url=""):
             "scope_tag":scope_tag,"block_types":block_types,"lead_recovered":bool(lead),
             "lead_missing_from_baseline":bool(lead and retention(lead,a)<.85),
             "v2_usable":usable(v2),"v2_chars":len(v2),
-            "v2_baseline_retention":retention(a,v2),"v2_candidate_retention":retention(v2,a)}
+            "v2_baseline_retention":retention(a,v2),"v2_candidate_retention":retention(v2,a),
+            "scope_diagnostics":scope_diagnostics(raw) if not b else {}}
 
 def sample_urls(urls,n):
     return sorted(set(urls),key=lambda u:hashlib.sha256(u.encode()).hexdigest())[:n]
 
 def run(source,n,baseline=None):
     endpoint,kind=SOURCES[source]
-    client=Client(endpoint,budget=n+len(EXTRA_FEEDS.get(source,()))+5)
+    client=FeedRedirectClient(endpoint,budget=n+len(EXTRA_FEEDS.get(source,()))+6)
     report={"source":source,"requested_sample":n,"discovered":0,"sampled":0,"statuses":{},"methods":{},"pairs":{},"request_count":0,"seconds":0}
     statuses,methods,pairs=Counter(),Counter(),Counter()
-    metrics,block_counts,scope_tags=Counter(),Counter(),Counter()
+    metrics,block_counts,scope_tags,scope_patterns=Counter(),Counter(),Counter(),Counter()
     started=time.monotonic()
     try:
-        data=client.get(endpoint)
+        data=client.feed(endpoint)
         if kind=="sitemap":
             typ, entries=sitemap_entries(data)
             if typ!="urlset": raise ValueError("expected public news urlset")
@@ -179,6 +233,7 @@ def run(source,n,baseline=None):
             if r["status"]!="compared": continue
             methods[r["candidate_method"]]+=1
             block_counts.update(r["block_types"])
+            scope_patterns.update(r["scope_diagnostics"])
             if r["scope_tag"]: scope_tags[r["scope_tag"]]+=1
             metrics["baseline_chars"]+=r["baseline_chars"]
             metrics["candidate_chars"]+=r["candidate_chars"]
@@ -200,7 +255,7 @@ def run(source,n,baseline=None):
         statuses[s if s.startswith("http_") or s in {"network","robots denied or unavailable","crawl delay exceeds experiment limit"} else "source_error"]+=1
     except Exception:
         statuses["source_parse_error"]+=1
-    report.update(statuses=dict(statuses),methods=dict(methods),pairs=dict(pairs),metrics=dict(metrics),block_counts=dict(block_counts),scope_tags=dict(scope_tags),request_count=client.calls,seconds=round(time.monotonic()-started,2))
+    report.update(statuses=dict(statuses),methods=dict(methods),pairs=dict(pairs),metrics=dict(metrics),block_counts=dict(block_counts),scope_tags=dict(scope_tags),scope_patterns=dict(scope_patterns.most_common(20)),request_count=client.calls,seconds=round(time.monotonic()-started,2))
     return report
 
 def load_private_baseline(path):

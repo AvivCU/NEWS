@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from article_extraction_lab import article_candidate,compare,run,sample_urls
+from article_extraction_lab import article_candidate,compare,run,sample_urls,FeedRedirectClient,scope_diagnostics
 LONG="החברה הודיעה על הרחבת הפעילות והקמת מפעל חדש בישראל בשיתוף ספקים מקומיים. "*9
 EXTRA="הנהלת החברה פרסמה את פרטי ההשקעה ותוכנית הגדלת כושר הייצור. "*8
 def page(inner): return ("<html><body>"+inner+"</body></html>").encode()
@@ -36,8 +36,8 @@ class TestExtraction(unittest.TestCase):
             fake.calls+=1
             if fake.calls==1:return b'<urlset><url><loc>https://www.calcalist.co.il/a</loc></url><url><loc>https://www.calcalist.co.il/b</loc></url></urlset>'
             raise ValueError("http_403")
-        fake.get=get
-        with patch("article_extraction_lab.Client",return_value=fake), patch("article_extraction_lab.time.sleep"):
+        fake.get=get; fake.feed=get
+        with patch("article_extraction_lab.FeedRedirectClient",return_value=fake), patch("article_extraction_lab.time.sleep"):
             r=run("calcalist",20)
         self.assertEqual(r["request_count"],2); self.assertEqual(r["sampled"],1)
         self.assertEqual(r["statuses"],{"http_403":1})
@@ -55,6 +55,27 @@ class TestExtraction(unittest.TestCase):
         raw=page(f'<article><p>{LONG}</p><ul><li>{EXTRA}</li></ul><table><tr><td>נתון כספי</td></tr></table></article>')
         r=compare(raw)
         self.assertEqual(r["block_types"],{"p":1,"li":1,"tr":1})
+    def test_diagnostics_labels_not_text(self):
+        raw=page(f'<div class="ArticleBodyComponent"><div class="text_editor_paragraph">{LONG}</div><div class="related">{EXTRA}</div></div>')
+        d=scope_diagnostics(raw)
+        self.assertIn("div:ArticleBodyComponent",d)
+        self.assertIn("div:text_editor_paragraph",d)
+        self.assertNotIn("כושר",str(d))
+    def test_feed_redirect_once(self):
+        c=FeedRedirectClient("https://example.org/feed")
+        def get(u):
+            if u.endswith("/feed"):
+                c.redirect_target="https://example.org/feed/"
+                raise ValueError("http_301")
+            return b"feed"
+        with patch.object(c,"get",side_effect=get) as g, patch("article_extraction_lab.time.sleep"):
+            self.assertEqual(c.feed("https://example.org/feed"),b"feed")
+            self.assertEqual(g.call_count,2)
+    def test_feed_refusal_never_followed(self):
+        c=FeedRedirectClient("https://example.org/feed")
+        with patch.object(c,"get",side_effect=ValueError("http_403")) as g:
+            with self.assertRaisesRegex(ValueError,"http_403"):c.feed("https://example.org/feed")
+            self.assertEqual(g.call_count,1)
     def test_sample_is_stable_unique(self):
         self.assertEqual(sample_urls(["b","a","a"],2),sample_urls(["a","b"],2))
 if __name__=="__main__":unittest.main()
