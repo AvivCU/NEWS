@@ -55,7 +55,16 @@ def bad_node(node):
     if JUNK.search(node.get("class","")+" "+node.get("id","")): return True
     return False
 
-def _candidate(raw):
+def _profile_scope(n,host):
+    labels=set(n.get("class","").split())
+    if host=="ice.co.il" and n.tag=="section" and "article-container" in labels:
+        return "ice_container"
+    if host=="ynet.co.il" and n.tag=="div" and "articleContainer" in labels:
+        related=any(a.tag=="div" and "article" in a.get("class","").split() for a in n.iterancestors()) or any(a.tag=="div" and "article" in a.get("class","").split() for a in n.iterdescendants())
+        if related:return "ynet_container"
+    return ""
+
+def _candidate(raw,url=""):
     """Return body and safe aggregate diagnostics; text never logged."""
     empty = ("", "no_verified_scope", 0, "", {}, "")
 
@@ -66,23 +75,35 @@ def _candidate(raw):
     for n in list(doc.iterdescendants()):
         if bad_node(n) and n.getparent() is not None: n.drop_tree()
     scopes=[]
+    host=(urlsplit(url).hostname or "").lower().removeprefix("www.")
     for n in doc.iter():
         if not isinstance(n.tag,str): continue
         label=(n.get("class","")+" "+n.get("id","")).split()
-        if n.get("itemprop","")=="articleBody": rank,kind=3,"itemprop"
+        profile=_profile_scope(n,host)
+        if profile: rank,kind=2,profile
+        elif n.get("itemprop","")=="articleBody": rank,kind=3,"itemprop"
         elif any(BODY_TOKEN.search(x) or x.lower() in {"articlebody","articlecontent","articletext"} for x in label):
             rank,kind=2,"body_class"
         elif n.tag=="article": rank,kind=1,"article"
         else: continue
         parts=[]
         counts=Counter()
+        def is_block(b):
+            if b.tag in BLOCKS:return True
+            # Ice's visible bare DIV paragraphs were observed in 11/11 failing pages.
+            # Never read a general content/menu DIV or duplicate child paragraphs.
+            return profile=="ice_container" and b.tag=="div" and "paragraph" in b.get("class","").split() and not any(x.tag in BLOCKS for x in b.iterdescendants())
         for b in n.iter():
-            if b.tag not in BLOCKS: continue
-            if any(a.tag in BLOCKS for a in b.iterancestors() if a is not n): continue
+            if not is_block(b): continue
+            ancestors=[]
+            for a in b.iterancestors():
+                if a is n:break
+                ancestors.append(a)
+            if any(is_block(a) for a in ancestors):continue
             t=clean(b.text_content())
             linkchars=sum(len(clean(a.text_content())) for a in b.iterdescendants("a"))
             if t and linkchars/max(1,len(t))<.65:
-                parts.append(t); counts[b.tag]+=1
+                parts.append(t); counts["div_paragraph" if b.tag=="div" else b.tag]+=1
         text=clean(" ".join(dict.fromkeys(parts)))
         if parts: scopes.append((rank,kind,text,len(parts),n,counts))
     # Prefer explicit body scope, then article; never choose a full page or arbitrary largest div.
@@ -117,8 +138,8 @@ def _candidate(raw):
     # Scope labels are a fixed vocabulary, not publisher article data.
     return chosen[2][:20000],chosen[1],chosen[3],lead,dict(chosen[5]),node.tag
 
-def article_candidate(raw):
-    return _candidate(raw)[:3]
+def article_candidate(raw,url=""):
+    return _candidate(raw,url)[:3]
 
 
 class FeedRedirectClient(Client):
@@ -176,8 +197,9 @@ def compare(raw, baseline=None, url=""):
     reason=rejected(raw)
     if reason: return {"status":reason}
     a=baseline(raw,url) if baseline else public_baseline(raw)[1]
-    b, method, blocks, lead, block_types, scope_tag=_candidate(raw)
+    b, method, blocks, lead, block_types, scope_tag=_candidate(raw,url)
     v2=(lead+" "+b).strip()[:20000] if lead else b
+    generic=article_candidate(raw)[0] if method in {"ice_container","ynet_container"} else b
     # This is shadow-only; a candidate never replaces the baseline on length alone.
     return {"status":"compared","baseline_chars":len(a),"candidate_chars":len(b),
             "baseline_usable":usable(a),"candidate_usable":usable(b),
@@ -185,7 +207,7 @@ def compare(raw, baseline=None, url=""):
             "candidate_method":method,"candidate_blocks":blocks,
             "scope_tag":scope_tag,"block_types":block_types,"lead_recovered":bool(lead),
             "lead_missing_from_baseline":bool(lead and retention(lead,a)<.85),
-            "v2_usable":usable(v2),"v2_chars":len(v2),
+            "v2_usable":usable(v2),"v2_chars":len(v2),"generic_usable":usable(generic),"generic_chars":len(generic),
             "v2_baseline_retention":retention(a,v2),"v2_candidate_retention":retention(v2,a),
             "scope_diagnostics":scope_diagnostics(raw) if not b else {}}
 
@@ -238,6 +260,8 @@ def run(source,n,baseline=None):
             metrics["baseline_chars"]+=r["baseline_chars"]
             metrics["candidate_chars"]+=r["candidate_chars"]
             metrics["v2_chars"]+=r["v2_chars"]
+            metrics["generic_chars"]+=r["generic_chars"]
+            metrics["generic_usable"]+=int(r["generic_usable"])
             metrics["lead_recovered"]+=int(r["lead_recovered"])
             metrics["lead_missing_from_baseline"]+=int(r["lead_missing_from_baseline"])
             metrics["v2_usable"]+=int(r["v2_usable"])

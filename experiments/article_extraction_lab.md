@@ -56,3 +56,16 @@ candidate scope found. Ice and Magdilim: discovery endpoint HTTP 301, no
 article samples. Follow-up: structural-label diagnostics on Ynet, strictly
 same-origin HTTPS feed redirect support with robots recheck for the two
 redirecting feeds. No access-refusal retries. No automatic promotion.
+
+### Round 3 live diagnostic
+
+[Run 52752308920](https://github.com/AvivCU/NEWS/actions/runs/52752308920):
+Ynet 12/12 baseline usable, generic candidate 0/12; observed div.article and
+div.articleContainer on all 12. Ice same-origin feed redirect permitted,
+152 eligible URLs, 12 compared; baseline usable 12/12, candidate 1/12;
+11 missing-scope pages showed section.article-container and div.paragraph.
+Magdilim 301 remained outside permitted redirect rules; no further request.
+Round 4 tests narrowly scoped profiles for Ynet and Ice, reports generic and
+profile candidates on identical bytes, and retains all safety gates. These
+are hypotheses based on observed structural labels, not approved selectors.
+18 synthetic tests pass. No additional live Nadlan Center requests here.

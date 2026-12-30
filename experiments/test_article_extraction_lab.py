@@ -55,6 +55,21 @@ class TestExtraction(unittest.TestCase):
         raw=page(f'<article><p>{LONG}</p><ul><li>{EXTRA}</li></ul><table><tr><td>נתון כספי</td></tr></table></article>')
         r=compare(raw)
         self.assertEqual(r["block_types"],{"p":1,"li":1,"tr":1})
+    def test_ice_profile_scoped_bare_divs(self):
+        raw=page(f'<div class="expanded-menu-body"><div class="paragraph">WRONG MENU {LONG}</div></div><section class="article-container"><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
+        self.assertEqual(article_candidate(raw)[0],"")
+        text,method,blocks=article_candidate(raw,"https://www.ice.co.il/business/news/article/1")
+        self.assertEqual((method,blocks),("ice_container",2))
+        self.assertNotIn("WRONG MENU",text)
+    def test_ynet_observed_container(self):
+        raw=page(f'<div class="article"><div class="articleContainer"><p>{LONG}</p><p>{EXTRA}</p><div class="related"><p>WRONG</p></div></div></div>')
+        self.assertEqual(article_candidate(raw)[0],"")
+        text,method,blocks=article_candidate(raw,"https://www.ynet.co.il/economy/article/1")
+        self.assertEqual((method,blocks),("ynet_container",2))
+        self.assertNotIn("WRONG",text)
+    def test_ynet_requires_related_article_container(self):
+        raw=page(f'<div class="articleContainer"><p>{LONG}</p><p>{EXTRA}</p></div>')
+        self.assertEqual(article_candidate(raw,"https://www.ynet.co.il/economy/article/1")[0],"")
     def test_diagnostics_labels_not_text(self):
         raw=page(f'<div class="ArticleBodyComponent"><div class="text_editor_paragraph">{LONG}</div><div class="related">{EXTRA}</div></div>')
         d=scope_diagnostics(raw)
