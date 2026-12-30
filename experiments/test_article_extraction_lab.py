@@ -56,6 +56,19 @@ class TestExtraction(unittest.TestCase):
         raw=page(f'<article><p>{LONG}</p><ul><li>{EXTRA}</li></ul><table><tr><td>נתון כספי</td></tr></table></article>')
         r=compare(raw)
         self.assertEqual(r["block_types"],{"p":1,"li":1,"tr":1})
+    def test_ice_visible_lead_inside_article(self):
+        lead="התוכנית החדשה כוללת השקעה משמעותית ושותפות עסקית עם גורם מקומי בתחום האנרגיה"
+        url="https://www.ice.co.il/business/news/article/1"
+        raw=page(f'<section id="article-container"><h1>כותרת</h1><div class="art-descr">{lead}</div><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
+        r=compare(raw,lambda raw,url:LONG+" "+EXTRA,url)
+        self.assertTrue(r["lead_recovered"])
+        self.assertTrue(r["lead_missing_from_baseline"])
+        raw=page(f'<section id="article-container"><h1>כותרת</h1><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div><div class="art-descr">{lead}</div></section>')
+        self.assertFalse(compare(raw,lambda raw,url:LONG+" "+EXTRA,url)["lead_recovered"])
+    def test_ice_multiple_visible_leads_abstain(self):
+        lead="התוכנית החדשה כוללת השקעה משמעותית ושותפות עסקית עם גורם מקומי בתחום האנרגיה"
+        raw=page(f'<section id="article-container"><h1>כותרת</h1><div class="art-descr">{lead}</div><div class="art-descr">{lead} נוספת</div><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
+        self.assertFalse(compare(raw,lambda raw,url:LONG+" "+EXTRA,"https://www.ice.co.il/business/news/article/1")["lead_recovered"])
     def test_ice_profile_scoped_bare_divs(self):
         raw=page(f'<div class="expanded-menu-body"><div class="paragraph">WRONG MENU {LONG}</div></div><section class="article-container"><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
         self.assertEqual(article_candidate(raw)[0],"")

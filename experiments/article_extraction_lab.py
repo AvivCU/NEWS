@@ -141,6 +141,22 @@ def _candidate(raw,url=""):
                 leads.append(t)
         leads=list(dict.fromkeys(leads))
         if len(leads)==1: lead=leads[0]
+    # ICE publishes the subheading inside the article container, before the body DIVs.
+    # Accept only its observed explicit label, with a unique preceding headline and
+    # an ensuing editorial paragraph. Avoid a duplicate if the body already has it.
+    if chosen[1]=="ice_container" and not lead:
+        headings=node.xpath(".//h1")
+        subtitles=[e for e in node.iterdescendants("div") if "art-descr" in node_labels(e)]
+        paragraphs=[e for e in node.iterdescendants("div") if "paragraph" in node_labels(e)]
+        order={e:i for i,e in enumerate(node.iter())}
+        if len(headings)==len(subtitles)==1 and paragraphs:
+            el=subtitles[0]
+            t=clean(el.text_content())
+            if (order[headings[0]]<order[el]<order[paragraphs[0]]
+                    and not any(a in subtitles for a in paragraphs)
+                    and 35<=len(t)<=700 and len(tokens(t))>=5
+                    and retention(t,chosen[2])<.85):
+                lead=t
     # Scope labels are a fixed vocabulary, not publisher article data.
     return chosen[2][:20000],chosen[1],chosen[3],lead,dict(chosen[5]),node.tag
 

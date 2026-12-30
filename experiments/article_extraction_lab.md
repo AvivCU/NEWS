@@ -117,3 +117,15 @@ HTML or URLs are logged or committed. Up to 12 permitted public pages each
 from Ice, Nadlan Center, and Ynet. Local comparison checks the exact same
 bytes against the private baseline. This is an extraction comparison, not
 a company/event-matching or publication-accuracy claim.
+
+### ICE visible lead and local replay follow-up
+
+The observed ICE article container has an explicit `div.art-descr` subheading
+before the first `div.paragraph`. Recover it only if a unique preceding H1 and
+unique lead are scoped to the same container; reject duplicate or ambiguous leads.
+No production changes are implied. On 12 replayed public pages the shadow extractor
+recovered a separate lead on 10; 28 offline synthetic tests passed. The exact
+external baseline was evaluated locally; no private inputs or details are published
+here. Neither replacement nor extra lead should be promoted without demonstrated
+downstream benefit on a labeled holdout. Automated CI is offline again; any future
+live replay requires an intentional bounded run and a new encryption key.
