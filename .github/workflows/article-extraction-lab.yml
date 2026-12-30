@@ -6,6 +6,8 @@ on:
     paths:
       - 'experiments/article_extraction_lab.py'
       - 'experiments/test_article_extraction_lab.py'
+      - 'experiments/encrypted_replay.py'
+      - 'experiments/replay_public_key.pem'
       - '.github/workflows/article-extraction-lab.yml'
   workflow_dispatch:
 permissions:
@@ -15,19 +17,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [ice, ynet]
+        source: [nadlancenter, ice, ynet]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Install parser
+      - name: Install parser and encryption
         run: |
-          python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
+          python3 -m pip install --only-binary=:all: 'lxml==6.1.1' 'cryptography==50.0.0'
       - name: Synthetic safety and regression tests
         run: python3 -m unittest discover -s experiments -p test_article_extraction_lab.py -v
-      - name: Bounded public shadow comparison
+      - name: Capture encrypted permitted-public-page replay
         env:
           SOURCE: ${{ matrix.source }}
-        run: python3 experiments/article_extraction_lab.py --source "$SOURCE" --sample 12 --sample-seed round-6-20261230
+        run: python3 experiments/encrypted_replay.py --source "$SOURCE" --sample 12 --output "encrypted-replay/$SOURCE.json"
+      - name: Upload ciphertext only
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-replay-${{ matrix.source }}
+          path: encrypted-replay/*.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

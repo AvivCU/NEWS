@@ -104,3 +104,16 @@ classes. Test both exact class/id labels, report them separately (omit numeric
 identifiers), remove talkback subtrees, and test observed scoped ICE div.text.floated
 blocks. 26 synthetic tests passed. Another bounded differently seeded test is
 required to see whether this correction restores the scope. No promotion.
+
+## Exact-reference replay experiment
+
+Production source remains private and out of NEWS. The operator has an
+authorized local production archive. A one-off public-page capture uses the same
+robots-aware client and stops on access restrictions. HTML and URLs are sealed
+in memory via AES-256-GCM with a randomly generated key, wrapped with RSA-OAEP
+using the ephemeral session public key; only ciphertext is uploaded (one-day
+retention). The private key never leaves the local workspace. No raw article
+HTML or URLs are logged or committed. Up to 12 permitted public pages each
+from Ice, Nadlan Center, and Ynet. Local comparison checks the exact same
+bytes against the private baseline. This is an extraction comparison, not
+a company/event-matching or publication-accuracy claim.
