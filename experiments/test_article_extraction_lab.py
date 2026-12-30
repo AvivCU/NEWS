@@ -41,6 +41,20 @@ class TestExtraction(unittest.TestCase):
             r=run("calcalist",20)
         self.assertEqual(r["request_count"],2); self.assertEqual(r["sampled"],1)
         self.assertEqual(r["statuses"],{"http_403":1})
+    def test_visible_subtitle_only_before_scoped_body(self):
+        lead="תיאור מקורי של התוכנית העסקית החדשה אשר התחילה לאחרונה בענף הבנייה בישראל"
+        raw=page(f'<article><h1>כותרת</h1><div class="subtitle">{lead}</div><div itemprop="articleBody"><p>{LONG}</p><p>{EXTRA}</p></div><div class="description">זהו תיאור הכותב בסוף ולא חלק מהכתבה המקורית.</div></article>')
+        r=compare(raw,lambda raw,url:LONG+" "+EXTRA)
+        self.assertTrue(r["lead_recovered"])
+        self.assertTrue(r["lead_missing_from_baseline"])
+        self.assertGreater(r["v2_chars"],r["candidate_chars"])
+    def test_ambiguous_subtitles_abstain(self):
+        raw=page(f'<article><h1>כותרת</h1><div class="subtitle">תיאור מקורי של התוכנית העסקית החדשה בענף הבנייה בישראל</div><div class="summary">הודעה נפרדת לחלוטין שמדברת על ענף אחר ללא כל קשר</div><div itemprop="articleBody"><p>{LONG}</p><p>{EXTRA}</p></div></article>')
+        self.assertFalse(compare(raw)["lead_recovered"])
+    def test_block_diagnostics(self):
+        raw=page(f'<article><p>{LONG}</p><ul><li>{EXTRA}</li></ul><table><tr><td>נתון כספי</td></tr></table></article>')
+        r=compare(raw)
+        self.assertEqual(r["block_types"],{"p":1,"li":1,"tr":1})
     def test_sample_is_stable_unique(self):
         self.assertEqual(sample_urls(["b","a","a"],2),sample_urls(["a","b"],2))
 if __name__=="__main__":unittest.main()

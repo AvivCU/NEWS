@@ -12,8 +12,12 @@ permissions:
   contents: read
 jobs:
   shadow:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [nadlancenter, magdilim, ice, ynet]
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,7 +27,7 @@ jobs:
           python3 -m pip install --only-binary=:all: 'lxml==6.1.1'
       - name: Synthetic safety and regression tests
         run: python3 -m unittest discover -s experiments -p test_article_extraction_lab.py -v
-      - name: Globes public shadow pilot
-        run: python3 experiments/article_extraction_lab.py --source globes --sample 12
-      - name: Nadlan Center public shadow pilot
-        run: python3 experiments/article_extraction_lab.py --source nadlancenter --sample 12
+      - name: Bounded public shadow comparison
+        env:
+          SOURCE: ${{ matrix.source }}
+        run: python3 experiments/article_extraction_lab.py --source "$SOURCE" --sample 25

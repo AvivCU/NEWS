@@ -20,7 +20,14 @@ SOURCES = {
     "calcalist": ("https://www.calcalist.co.il/api/google_site_map/2-7-14-13-4", "sitemap"),
     "globes": ("https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=2", "feed"),
     "nadlancenter": ("https://www.nadlancenter.co.il/rss/main", "feed"),
+    "magdilim": ("https://www.magdilim.co.il/feed", "feed"),
+    "ice": ("https://www.ice.co.il/sitemap_news.xml", "sitemap"),
+    "ynet": ("https://www.ynet.co.il/Integration/StoryRss6.xml", "feed"),
 }
+# Established public category feeds (not access alternatives). No fallback after refusal.
+EXTRA_FEEDS = {"nadlancenter": tuple("https://www.nadlancenter.co.il/rss/category/"+x for x in ("23","24","25","182","398"))}
+ICE_SKIP = re.compile(r"/(?:culture|media|sport|sport_news|tv|tv-rating|food|tourism|social|crypto|opinions|financial-gossip)/")
+LEAD_TOKEN = re.compile(r"^(?:(?:article|story|post)[-_]?)?(?:sub[-_]?title|sub[-_]?headline|lead|intro|summary|description)(?:[-_]?text)?$",re.I)
 JUNK = re.compile(r"(?:related|recommend|read[-_ ]?more|outbrain|taboola|comment|newsletter|breadcrumb|share|sidebar|advert|banner|promo|teaser|subscription|paywall|tags?[-_ ]?list)", re.I)
 HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.I)
 PAYWALL = re.compile(r'"isAccessibleForFree"\s*:\s*(?:false|"false")', re.I)
@@ -46,10 +53,13 @@ def bad_node(node):
     if JUNK.search(node.get("class","")+" "+node.get("id","")): return True
     return False
 
-def article_candidate(raw):
-    if rejected(raw): return "", "restricted_or_challenge", 0
+def _candidate(raw):
+    """Return body and safe aggregate diagnostics; text never logged."""
+    empty = ("", "no_verified_scope", 0, "", {}, "")
+
+    if rejected(raw): return ("", "restricted_or_challenge", 0, "", {}, "")
     try: doc=html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8",no_network=True,recover=True))
-    except (ValueError,TypeError): return "", "parse_failed", 0
+    except (ValueError,TypeError): return ("", "parse_failed", 0, "", {}, "")
     # Remove non-editorial and hidden subtrees before any candidate text is computed.
     for n in list(doc.iterdescendants()):
         if bad_node(n) and n.getparent() is not None: n.drop_tree()
@@ -63,44 +73,77 @@ def article_candidate(raw):
         elif n.tag=="article": rank,kind=1,"article"
         else: continue
         parts=[]
+        counts=Counter()
         for b in n.iter():
             if b.tag not in BLOCKS: continue
             if any(a.tag in BLOCKS for a in b.iterancestors() if a is not n): continue
             t=clean(b.text_content())
             linkchars=sum(len(clean(a.text_content())) for a in b.iterdescendants("a"))
-            if t and linkchars/max(1,len(t))<.65: parts.append(t)
+            if t and linkchars/max(1,len(t))<.65:
+                parts.append(t); counts[b.tag]+=1
         text=clean(" ".join(dict.fromkeys(parts)))
-        if parts: scopes.append((rank,kind,text,len(parts)))
+        if parts: scopes.append((rank,kind,text,len(parts),n,counts))
     # Prefer explicit body scope, then article; never choose a full page or arbitrary largest div.
     eligible=[v for v in scopes if usable(v[2]) and v[3]>=2]
-    if not eligible: return "", "no_verified_scope", 0
+    if not eligible: return empty
     rank=max(x[0] for x in eligible)
     best=[x for x in eligible if x[0]==rank]
     # Multiple unrelated plausible articles are an ambiguity, not a reason to concatenate them.
     chosen=max(best,key=lambda x:len(x[2]))
     if any(retention(v[2],chosen[2])<.8 for v in best if v!=chosen):
-        return "", "ambiguous_scope", 0
-    return chosen[2][:20000],chosen[1],chosen[3]
+        return ("", "ambiguous_scope", 0, "", {}, "")
+    node=chosen[4]
+    # Visible article subheading only, within an unambiguous heading-bearing ancestor.
+    # Do not import unrelated meta descriptions, hidden text, or other article teasers.
+    lead=""
+    container=next((a for a in (node,*node.iterancestors())[:4] if a.tag not in ("html","body","main") and len(a.xpath(".//h1"))==1),None)
+    if container is not None:
+        leads=[]
+        order={el:i for i,el in enumerate(container.iter())}
+        heading=container.xpath(".//h1")[0]
+        for el in container.iter():
+            if not order[heading]<order[el]<order[node]: continue
+            if not isinstance(el.tag,str) or el is node or node in el.iterancestors(): continue
+            if node in el.iterdescendants(): continue
+            if not (el.get("itemprop")=="description" or any(LEAD_TOKEN.fullmatch(x) for x in (el.get("class","")+" "+el.get("id","")).split())): continue
+            if el.tag not in {"p","h2","h3","div","span"}: continue
+            t=clean(el.text_content())
+            if 35<=len(t)<=700 and len(tokens(t))>=5 and t not in chosen[2] and retention(t,chosen[2])<.85:
+                leads.append(t)
+        leads=list(dict.fromkeys(leads))
+        if len(leads)==1: lead=leads[0]
+    # Scope labels are a fixed vocabulary, not publisher article data.
+    return chosen[2][:20000],chosen[1],chosen[3],lead,dict(chosen[5]),node.tag
+
+def article_candidate(raw):
+    return _candidate(raw)[:3]
+
 
 def compare(raw, baseline=None, url=""):
     reason=rejected(raw)
     if reason: return {"status":reason}
     a=baseline(raw,url) if baseline else public_baseline(raw)[1]
-    b, method, blocks=article_candidate(raw)
+    b, method, blocks, lead, block_types, scope_tag=_candidate(raw)
+    v2=(lead+" "+b).strip()[:20000] if lead else b
     # This is shadow-only; a candidate never replaces the baseline on length alone.
     return {"status":"compared","baseline_chars":len(a),"candidate_chars":len(b),
             "baseline_usable":usable(a),"candidate_usable":usable(b),
             "baseline_token_retention":retention(a,b),"candidate_token_retention":retention(b,a),
-            "candidate_method":method,"candidate_blocks":blocks}
+            "candidate_method":method,"candidate_blocks":blocks,
+            "scope_tag":scope_tag,"block_types":block_types,"lead_recovered":bool(lead),
+            "lead_missing_from_baseline":bool(lead and retention(lead,a)<.85),
+            "v2_usable":usable(v2),"v2_chars":len(v2),
+            "v2_baseline_retention":retention(a,v2),"v2_candidate_retention":retention(v2,a)}
 
 def sample_urls(urls,n):
     return sorted(set(urls),key=lambda u:hashlib.sha256(u.encode()).hexdigest())[:n]
 
 def run(source,n,baseline=None):
     endpoint,kind=SOURCES[source]
-    client=Client(endpoint,budget=n+5)
+    client=Client(endpoint,budget=n+len(EXTRA_FEEDS.get(source,()))+5)
     report={"source":source,"requested_sample":n,"discovered":0,"sampled":0,"statuses":{},"methods":{},"pairs":{},"request_count":0,"seconds":0}
     statuses,methods,pairs=Counter(),Counter(),Counter()
+    metrics,block_counts,scope_tags=Counter(),Counter(),Counter()
     started=time.monotonic()
     try:
         data=client.get(endpoint)
@@ -108,7 +151,17 @@ def run(source,n,baseline=None):
             typ, entries=sitemap_entries(data)
             if typ!="urlset": raise ValueError("expected public news urlset")
         else: entries=feed_entries(data)
+        for feed in EXTRA_FEEDS.get(source,()):
+            time.sleep(2)
+            try:
+                entries.update(feed_entries(client.get(feed)))
+            except ValueError as e:
+                if str(e) in {"http_401","http_403","http_429","robots denied or unavailable"}: raise
+                statuses["category_feed_unavailable"]+=1
+            except Exception:
+                statuses["category_feed_parse_error"]+=1
         urls=[u for u in entries if client.allowed_url(u) and urlsplit(u).path not in {"","/"}]
+        if source=="ice": urls=[u for u in urls if not ICE_SKIP.search(urlsplit(u).path)]
         report["discovered"]=len(urls)
         for u in sample_urls(urls,n):
             report["sampled"]+=1
@@ -125,6 +178,19 @@ def run(source,n,baseline=None):
             if r["status"] in {"restricted","challenge"}: break
             if r["status"]!="compared": continue
             methods[r["candidate_method"]]+=1
+            block_counts.update(r["block_types"])
+            if r["scope_tag"]: scope_tags[r["scope_tag"]]+=1
+            metrics["baseline_chars"]+=r["baseline_chars"]
+            metrics["candidate_chars"]+=r["candidate_chars"]
+            metrics["v2_chars"]+=r["v2_chars"]
+            metrics["lead_recovered"]+=int(r["lead_recovered"])
+            metrics["lead_missing_from_baseline"]+=int(r["lead_missing_from_baseline"])
+            metrics["v2_usable"]+=int(r["v2_usable"])
+            if r["v2_baseline_retention"] is not None and r["v2_baseline_retention"]<.8: metrics["v2_review_loss"]+=1
+            if r["v2_candidate_retention"] is not None and r["v2_candidate_retention"]<.8: metrics["v2_review_addition"]+=1
+            if r["block_types"].get("li"): metrics["with_lists"]+=1
+            if r["block_types"].get("tr"): metrics["with_table_rows"]+=1
+            if r["block_types"].get("blockquote"): metrics["with_quotes"]+=1
             a,b=r["baseline_usable"],r["candidate_usable"]
             pairs[{(True,True):"both_usable",(True,False):"baseline_only",(False,True):"candidate_only",(False,False):"neither_usable"}[(a,b)]]+=1
             if a and b and r["baseline_token_retention"] is not None and r["baseline_token_retention"]<.8: pairs["review_baseline_loss"]+=1
@@ -134,7 +200,7 @@ def run(source,n,baseline=None):
         statuses[s if s.startswith("http_") or s in {"network","robots denied or unavailable","crawl delay exceeds experiment limit"} else "source_error"]+=1
     except Exception:
         statuses["source_parse_error"]+=1
-    report.update(statuses=dict(statuses),methods=dict(methods),pairs=dict(pairs),request_count=client.calls,seconds=round(time.monotonic()-started,2))
+    report.update(statuses=dict(statuses),methods=dict(methods),pairs=dict(pairs),metrics=dict(metrics),block_counts=dict(block_counts),scope_tags=dict(scope_tags),request_count=client.calls,seconds=round(time.monotonic()-started,2))
     return report
 
 def load_private_baseline(path):

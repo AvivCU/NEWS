@@ -31,3 +31,16 @@ precision/recall on fresh held-out pages. Stop on access denial.
 ## Run 1 — 2026-12-29
 
 [CI run](https://github.com/AvivCU/NEWS/actions/runs/52559326669): all 9 tests passed. Calcalist robots denied or unavailable, one request, zero pages sampled. No retries or alternative access attempted. Follow-up is limited to two independent publishers, Globes and Nadlan Center (12 public URLs each); no claim of improved extraction.
+
+## Round 2 — 2026-12-30
+
+Nadlan Center: main plus five public category feeds, deduplicated; up to 25
+article pages. Three independent publishers (Magdilim, ice, Ynet) each receive
+the same bounded maximum. Ice excludes irrelevant sections before sampling.
+The candidate now diagnoses paragraph/list/table/quote blocks and tests a
+conservative variant that retains one visibly labelled subheading before the
+body, only inside a nearby heading-bearing container. Multiple possible
+subheadings are not added. Counts and token overlap are aggregate proxies,
+not ground-truth accuracy. Prior runs on Calcalist and Globes stopped because
+of restrictions; no repeat access attempts there. Twelve synthetic tests pass.
+No content or private source data is written to this public repository.
