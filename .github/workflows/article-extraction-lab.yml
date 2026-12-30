@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [ice, ynet]
+        source: [funder, megapro, haipo, ice, ynet]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -30,4 +30,4 @@ jobs:
       - name: Bounded public shadow comparison
         env:
           SOURCE: ${{ matrix.source }}
-        run: python3 experiments/article_extraction_lab.py --source "$SOURCE" --sample 12
+        run: python3 experiments/article_extraction_lab.py --source "$SOURCE" --sample 12 --sample-seed round-5-20261230

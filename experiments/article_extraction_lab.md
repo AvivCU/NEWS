@@ -69,3 +69,22 @@ Round 4 tests narrowly scoped profiles for Ynet and Ice, reports generic and
 profile candidates on identical bytes, and retains all safety gates. These
 are hypotheses based on observed structural labels, not approved selectors.
 18 synthetic tests pass. No additional live Nadlan Center requests here.
+
+### Round 4 result and round 5 plan
+
+[Run 52752665725](https://github.com/AvivCU/NEWS/actions/runs/52752665725)
+confirmed that the tentative publisher profiles failed to improve the generic
+candidate: Ynet 0/11 and Ice 1/12. Do not promote those rules.
+Round 5 adds a shadow-only visible-text variant for these two publishers.
+It requires agreement in both directions with a single corroborating structured
+article body; no structured text is supplied to the candidate. It abstains
+on missing/ambiguous witness or a noisy/incomplete scope. Agreement is not
+ground truth and does not prove incremental value over production.
+
+Add three high-value public sources: Funder news sitemap, Mega Pro public
+homepage article links (allowlisted host and path), and Haipo feed. Report
+explicit publication metadata versus arbitrary time tags, particularly for Mega Pro.
+A new deterministic sample seed changes selection but does not guarantee a
+disjoint holdout. Up to 12 pages per publisher; no retries after refusals.
+24 local tests passed. No raw HTML, article text, URLs or private company data
+are committed or logged.

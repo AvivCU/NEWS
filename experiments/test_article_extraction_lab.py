@@ -1,6 +1,7 @@
 import unittest
+import json
 from unittest.mock import patch
-from article_extraction_lab import article_candidate,compare,run,sample_urls,FeedRedirectClient,scope_diagnostics
+from article_extraction_lab import article_candidate,compare,run,sample_urls,FeedRedirectClient,scope_diagnostics,homepage_entries,corroborated_visible,publication_evidence
 LONG="החברה הודיעה על הרחבת הפעילות והקמת מפעל חדש בישראל בשיתוף ספקים מקומיים. "*9
 EXTRA="הנהלת החברה פרסמה את פרטי ההשקעה ותוכנית הגדלת כושר הייצור. "*8
 def page(inner): return ("<html><body>"+inner+"</body></html>").encode()
@@ -91,6 +92,31 @@ class TestExtraction(unittest.TestCase):
         with patch.object(c,"get",side_effect=ValueError("http_403")) as g:
             with self.assertRaisesRegex(ValueError,"http_403"):c.feed("https://example.org/feed")
             self.assertEqual(g.call_count,1)
+    def test_public_homepage_article_paths(self):
+        raw=page('<a href="/sector/חדשות/item/1">valid</a><a href="/sector/%D7%9B%D7%AA%D7%91%D7%95%D7%AA/item/2">valid</a><a href="https://other.example/sector/חדשות/item/3">foreign</a><a href="/about">no</a>')
+        self.assertEqual(len(homepage_entries(raw,"https://www.megapro.org.il/")),2)
+    def test_v3_visible_corroboration(self):
+        reference=LONG+" "+EXTRA
+        ld=json.dumps({"@type":"NewsArticle","articleBody":reference},ensure_ascii=False)
+        raw=page(f'<script type="application/ld+json">{ld}</script><div class="articleContainer"><div>{LONG}</div><div>{EXTRA}</div><div class="related">wrong</div></div>')
+        r=corroborated_visible(raw,"https://www.ynet.co.il/economy/article/1",reference)
+        self.assertTrue(r["v3_usable"])
+        self.assertEqual(r["v3_reference_retention"],1)
+    def test_v3_must_abstain_without_witness(self):
+        raw=page(f'<section class="article-container"><div>{LONG}</div><div>{EXTRA}</div></section>')
+        r=corroborated_visible(raw,"https://www.ice.co.il/business/news/article/1",LONG)
+        self.assertEqual(r["v3_status"],"no_independent_reference")
+    def test_v3_rejects_noisy_scope(self):
+        ld=json.dumps({"@type":"NewsArticle","articleBody":LONG},ensure_ascii=False)
+        raw=page(f'<script type="application/ld+json">{ld}</script><div class="articleContainer"><div>{LONG}</div><div>{"irrelevant nav content "*200}</div></div>')
+        self.assertFalse(corroborated_visible(raw,"https://www.ynet.co.il/economy/article/1",LONG)["v3_usable"])
+    def test_v3_refusal_not_used(self):
+        raw=page('<script type="application/ld+json">{"isAccessibleForFree":false}</script>')
+        self.assertFalse(corroborated_visible(raw,"https://www.ynet.co.il/",LONG)["v3_usable"])
+    def test_publication_only_explicit(self):
+        self.assertEqual(publication_evidence(page('<time datetime="2026-12-30">today</time>')),"unlabelled_time")
+        self.assertEqual(publication_evidence(page('<meta property="article:published_time" content="2026-12-30T12:00:00Z">')),"explicit_publication")
+        self.assertEqual(publication_evidence(page('<script type="application/ld+json">{"@type":"NewsArticle","datePublished":"2026-12-30"}</script>')),"explicit_publication")
     def test_sample_is_stable_unique(self):
         self.assertEqual(sample_urls(["b","a","a"],2),sample_urls(["a","b"],2))
 if __name__=="__main__":unittest.main()
