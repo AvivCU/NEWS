@@ -9,6 +9,7 @@ on:
       - 'experiments/related_match_audit.py'
       - 'experiments/pnns_date_evidence.py'
       - 'experiments/yield_rank.py'
+      - 'experiments/yield_replay.py'
       - '.github/workflows/article-extraction-lab.yml'
   workflow_dispatch:
 permissions:

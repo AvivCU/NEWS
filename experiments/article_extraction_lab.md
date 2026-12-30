@@ -200,3 +200,28 @@ uplift, or current queue throughput. No private replay or metrics are
 published. A production shadow trial must measure incremental body-only
 matches and manually verify precision, before changing live ordering.
 44 local synthetic tests pass. No production changes.
+
+### Round 10: rolling categories, diversity, closed-loop replay
+
+`rank_category_lane` extends source ranking with a conservative first URL
+path segment (never an article ID), shrunk toward the publisher rate with
+25 pseudo-observations and a minimum of 10 category reads. The caller can
+build seven-day as-of training statistics using only reads and labels
+known before the cutoff. A soft 20% host allocation cap applies to the
+priority portion (counts the original chronological reserve; fills spare
+capacity if needed). This is not a network rate limit. Existing retries,
+robots, refusal controls and chronological exploration are not replaced.
+
+Tested fixed, rolling, category and diversity variants on the same private
+historical cohorts. Then ran a more conservative online simulation using
+`yield_replay.py`: reserve a quarter of each budget for the oldest pending
+work, carry the remainder to the next day, update training from ONLY the
+articles selected by that policy, and never learn labels before their
+historical recorded date. Equal daily caps, identical starting week, and
+the same successfully-read article candidate pool. Outcomes improved at
+all three tested caps, but this is not a live or independent prospective
+holdout, and recorded matches are not manually validated true positives.
+Review counts need monitoring separately; categorical ranking can trade
+off reviews for recorded matches. Unknown categories use the source prior;
+unknown sources use pooled prior. All 53 local synthetic tests pass.
+No production data or metrics are published; no production change.
