@@ -69,6 +69,32 @@ class TestExtraction(unittest.TestCase):
         lead="התוכנית החדשה כוללת השקעה משמעותית ושותפות עסקית עם גורם מקומי בתחום האנרגיה"
         raw=page(f'<section id="article-container"><h1>כותרת</h1><div class="art-descr">{lead}</div><div class="art-descr">{lead} נוספת</div><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
         self.assertFalse(compare(raw,lambda raw,url:LONG+" "+EXTRA,"https://www.ice.co.il/business/news/article/1")["lead_recovered"])
+    def test_c1_related_cards_isolated_inside_body(self):
+        from article_extraction_lab import c1_related_widgets
+        from lxml import html
+        related=f'<div class="elementor-widget-posts"><div class="elementor-posts-container elementor-posts--skin-cards"><p>RELATED COMPANY {LONG}</p></div></div>'
+        raw=page(f'<div class="elementor-location-single"><h1>כותרת</h1><div class="elementor-widget-theme-post-content"><p>{LONG}</p>{related}<p>{EXTRA}</p></div></div>')
+        doc=html.fromstring(raw)
+        self.assertEqual(len(c1_related_widgets(doc,"c1news.co.il")),1)
+        self.assertEqual(c1_related_widgets(doc,"example.org"),[])
+        text,_,_=article_candidate(raw,"https://c1news.co.il/example")
+        self.assertNotIn("RELATED COMPANY",text)
+        self.assertIn("כושר הייצור",text)
+    def test_c1_ambiguous_body_abstains_from_filter(self):
+        from article_extraction_lab import c1_related_widgets
+        from lxml import html
+        raw=page(f'<div class="elementor-location-single"><h1>כותרת</h1><div class="elementor-widget-theme-post-content"><p>{LONG}</p></div><div class="elementor-widget-theme-post-content"><p>{EXTRA}</p></div><div class="elementor-widget-posts"><div class="elementor-posts-container elementor-posts--skin-cards"><p>{LONG}</p></div></div></div>')
+        self.assertEqual(c1_related_widgets(html.fromstring(raw),"c1news.co.il"),[])
+    def test_zman_kibbutz_body_is_narrow_and_host_bound(self):
+        url="https://zman-kibbutz.co.il/example"
+        raw=page(f'<div class="sing_post"><h1>כותרת</h1><div class="cont_wr fz24"><p>{LONG}</p><p>{EXTRA}</p><div class="related"><p>BAD RELATED</p></div></div></div><div class="cont_wr fz24"><p>{LONG} BAD OUTSIDE</p><p>{EXTRA}</p></div>')
+        result,method,_=article_candidate(raw,url)
+        self.assertEqual(method,"zman_kibbutz_body")
+        self.assertNotIn("BAD",result)
+        self.assertFalse(article_candidate(raw,"https://example.org/article")[0])
+    def test_zman_kibbutz_missing_heading_abstains(self):
+        raw=page(f'<div class="sing_post"><div class="cont_wr fz24"><p>{LONG}</p><p>{EXTRA}</p></div></div>')
+        self.assertFalse(article_candidate(raw,"https://zman-kibbutz.co.il/example")[0])
     def test_ice_profile_scoped_bare_divs(self):
         raw=page(f'<div class="expanded-menu-body"><div class="paragraph">WRONG MENU {LONG}</div></div><section class="article-container"><div class="paragraph">{LONG}</div><div class="paragraph">{EXTRA}</div></section>')
         self.assertEqual(article_candidate(raw)[0],"")

@@ -27,10 +27,16 @@ SOURCES = {
     "ynet": ("https://www.ynet.co.il/Integration/StoryRss6.xml", "feed"),
     "funder": ("https://www.funder.co.il/googNews.xml", "sitemap"),
     "megapro": ("https://www.megapro.org.il/", "home"),
+    "maariv": ("https://www.maariv.co.il/Rss/RssFeedsKalkalaBeArez", "feed"),
+    "news08": ("https://www.news08.net/feed", "feed"),
+    "tlvonline": ("https://tlvonline.co.il/?feed=rss2", "feed"),
+    "c1news": ("https://c1news.co.il/feed/", "feed"),
+    "zman_kibbutz": ("https://zman-kibbutz.co.il/feed", "feed"),
+    "walla": ("https://www.walla.co.il/sitemap/nadlan/today-newsmap.xml", "sitemap"),
     "haipo": ("https://www.haipo.co.il/feed", "feed"),
 }
 # Established public category feeds (not access alternatives). No fallback after refusal.
-EXTRA_FEEDS = {"nadlancenter": tuple("https://www.nadlancenter.co.il/rss/category/"+x for x in ("23","24","25","182","398"))}
+EXTRA_FEEDS = {"maariv": ("https://www.maariv.co.il/Rss/RssFeedsNadlan", "https://www.maariv.co.il/Rss/RssFeedsKalkalaVeAsakim"), "nadlancenter": tuple("https://www.nadlancenter.co.il/rss/category/"+x for x in ("23","24","25","182","398"))}
 ICE_SKIP = re.compile(r"/(?:culture|media|sport|sport_news|tv|tv-rating|food|tourism|social|crypto|opinions|financial-gossip)/")
 LEAD_TOKEN = re.compile(r"^(?:(?:article|story|post)[-_]?)?(?:sub[-_]?title|sub[-_]?headline|lead|intro|summary|description)(?:[-_]?text)?$",re.I)
 JUNK = re.compile(r"(?:related|recommend|read[-_ ]?more|outbrain|taboola|comment|talkback|newsletter|breadcrumb|share|sidebar|advert|banner|promo|teaser|subscription|paywall|tags?[-_ ]?list)", re.I)
@@ -63,12 +69,43 @@ def node_labels(n):
 
 def _profile_scope(n,host):
     labels=node_labels(n)
+    if host=="zman-kibbutz.co.il" and n.tag=="div" and {"cont_wr","fz24"}<=labels:
+        context=[a for a in n.iterancestors("div") if "sing_post" in node_labels(a)]
+        if len(context)==1 and len(context[0].xpath(".//h1"))==1:
+            return "zman_kibbutz_body"
     if host=="ice.co.il" and n.tag=="section" and "article-container" in labels:
         return "ice_container"
     if host=="ynet.co.il" and n.tag=="div" and "articleContainer" in labels:
         related=any(a.tag=="div" and "article" in node_labels(a) for a in n.iterancestors()) or any(a.tag=="div" and "article" in node_labels(a) for a in n.iterdescendants())
         if related:return "ynet_container"
     return ""
+
+def c1_related_widgets(doc, host):
+    """Identify a publisher-specific related-posts card grid, never a generic DIV.
+
+    Require one explicit Elementor post scope and exactly one headline in its
+    article ancestor. Only elements with both the widget and grid structure
+    are isolated; ambiguous or changed pages abstain.
+    """
+    if host!="c1news.co.il":
+        return []
+    scopes=[e for e in doc.iter("div") if "elementor-widget-theme-post-content" in node_labels(e)]
+    if len(scopes)!=1:
+        return []
+    scope=scopes[0]
+    parents=[a for a in scope.iterancestors("div") if "elementor-location-single" in node_labels(a)]
+    if len(parents)!=1 or len(parents[0].xpath(".//h1"))!=1:
+        return []
+    result=[]
+    for e in parents[0].iterdescendants("div"):
+        if "elementor-widget-posts" not in node_labels(e) or e in scope.iterancestors():
+            continue
+        if not any("elementor-posts-container" in node_labels(x) for x in e.iterdescendants("div")):
+            continue
+        if not any("elementor-posts--skin-cards" in node_labels(x) for x in e.iterdescendants("div")):
+            continue
+        result.append(e)
+    return result
 
 def _candidate(raw,url=""):
     """Return body and safe aggregate diagnostics; text never logged."""
@@ -77,11 +114,14 @@ def _candidate(raw,url=""):
     if rejected(raw): return ("", "restricted_or_challenge", 0, "", {}, "")
     try: doc=html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8",no_network=True,recover=True))
     except (ValueError,TypeError): return ("", "parse_failed", 0, "", {}, "")
+    host=(urlsplit(url).hostname or "").lower().removeprefix("www.")
+    # C1's explicit related-post card grids can contaminate article matches.
+    for n in c1_related_widgets(doc,host):
+        if n.getparent() is not None:n.drop_tree()
     # Remove non-editorial and hidden subtrees before any candidate text is computed.
     for n in list(doc.iterdescendants()):
         if bad_node(n) and n.getparent() is not None: n.drop_tree()
     scopes=[]
-    host=(urlsplit(url).hostname or "").lower().removeprefix("www.")
     for n in doc.iter():
         if not isinstance(n.tag,str): continue
         label=(n.get("class","")+" "+n.get("id","")).split()

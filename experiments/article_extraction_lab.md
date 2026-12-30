@@ -129,3 +129,27 @@ external baseline was evaluated locally; no private inputs or details are publis
 here. Neither replacement nor extra lead should be promoted without demonstrated
 downstream benefit on a labeled holdout. Automated CI is offline again; any future
 live replay requires an intentional bounded run and a new encryption key.
+
+### Round 7: C1 and regional publishers
+
+Bounded public-page replay on Maariv, News08, C1, Zman Kibbutz, TLV Online,
+and Walla real estate. Public endpoint failures are kept separate from
+extraction failures. Four publishers yielded ten permitted pages each;
+TLV Online did not yield a usable feed and Walla's sitemap yielded no
+eligible same-publisher URLs. No access alternatives were attempted.
+
+Zman Kibbutz has an observed `div.cont_wr.fz24` under `div.sing_post`
+with a unique headline. A host-bound shadow profile recovered usable
+article text on all ten replayed pages versus zero before. The baseline
+was evaluated locally, and this is not a promotion recommendation.
+
+C1 has explicit Elementor related-post card grids: use a unique post
+content scope, a single heading-bearing article ancestor, and the explicit
+post widget, grid, and card-skin labels. Remove only these grids in the
+shadow variant; preserve the main article and abstain on changed markup.
+The exact external baseline was checked locally. The candidate's lower
+coverage can represent removal of related-post contamination rather than
+loss of editorial information, but any downstream difference still needs
+manual labeling and independent validation. Do not publish private data,
+matcher outputs, or extracted article text. 32 local synthetic tests pass.
+Production unchanged. CI remains offline.
